@@ -27,6 +27,12 @@ There are nine troops, three of each type, and a new one joins in each of rounds
 Every troop has its own six forms, one for each age, and a skill in the tech tree.
 Between rounds, the minus on a troop card sends one home for a little gold.
 
+## Heroes
+
+Each age brings one figure from history: Ötzi, Ramesses, Joan of Arc, Lincoln, Turing and Armstrong.
+One hero at a time stands beside the path, shoots, and gives a bonus to your side. Moving the hero is free.
+A hero gains a level when you win a round. From level 3 the hero has a power that covers the whole map, ready once every minute of battle.
+
 ## Castle defences
 
 The Castle page of the tech tree arms your base: archers on the wall, a cannon, and boiling oil at the gate.
@@ -37,16 +43,18 @@ Each can be levelled without limit. Thick walls, an iron gate, repairs and spike
 Everything can be clicked. To place a tower, pick its card, then click anywhere beside the path, on either side of the river.
 Click a tower to upgrade that one or sell it.
 
+- To place a hero, open the Heroes cards, pick one, and click beside the path. X uses the hero's power.
 - 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel.
 - Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x).
 - C: change casino game. Space: spin or deal. O: odds.
 - Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
-- Blackjack: H hit, S stand, D double. Baccarat and roulette: A changes what you bet on.
+- Blackjack: H hit, S stand, D double, V split a pair (up to three hands). Baccarat and roulette: A changes what you bet on.
 - P: pause. M: mute. F11: full screen on or off.
 
 ## Where things are
 
 - `src/units.rs`: every troop, enemy and tower with its numbers. Start here to tune the game.
+- `src/hero.rs`: the heroes, with their prices, bonuses and powers.
 - `src/rounds.rs`: what each round sends, how fast enemies grow, and what a round pays.
 - `src/tech.rs`: the tech tree, with prices and limits.
 - `src/slots.rs`: slot machine odds and prizes.

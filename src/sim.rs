@@ -1,6 +1,7 @@
 //! The game itself: rounds, battle, gold and bets. No drawing or sound, so it can be tested headless.
 
 pub mod cards;
+pub mod hero;
 pub mod map;
 pub mod rounds;
 pub mod slots;
@@ -11,6 +12,7 @@ pub use slots::*;
 pub use units::*;
 
 use cards::{Rules, Stage, Table, TableEvent};
+pub use hero::{Hero, HEROES};
 use std::collections::VecDeque;
 use tech::{Tech, Techs};
 
@@ -134,6 +136,15 @@ impl Tower {
     }
 }
 
+/// The hero on the map.
+pub struct Post {
+    pub hero: Hero,
+    pub at: (f32, f32),
+    pub cooldown: f32,
+    pub dir: f32,
+    pub spent: f32,
+}
+
 pub struct Unit {
     pub id: u32,
     pub side: Side,
@@ -212,6 +223,9 @@ pub enum Event {
     BaseHit(Side),
     Shoot,
     Built((f32, f32)),
+    /// A hero used a power.
+    Power(Hero),
+    HeroLevel(u32),
     Spawn,
     SpinStart,
     /// A card landed or was turned over.
@@ -284,6 +298,13 @@ pub struct Game {
     pub bases: [Base; 2],
     pub units: Vec<Unit>,
     pub towers: Vec<Tower>,
+    pub hero: Option<Post>,
+    /// Heroes learn from every round they stand on the map, and tell each other all about it.
+    pub hero_level: u32,
+    /// Battle seconds until the hero's power can be used.
+    pub rest: f32,
+    /// A power at work, and how long it still lasts.
+    pub spell: Option<(Hero, f32)>,
     /// Seconds until each of the castle's weapons is ready again.
     pub guns: [f32; 3],
     pub shots: Vec<Shot>,
@@ -334,6 +355,10 @@ impl Game {
             bases: [Base::new(BASE_HP), Base::new(rounds::gate(1))],
             units: vec![],
             towers: vec![],
+            hero: None,
+            hero_level: 1,
+            rest: 0.0,
+            spell: None,
             guns: [0.0; 3],
             shots: vec![],
             meteors: vec![],
@@ -414,6 +439,8 @@ impl Game {
         }
         self.phase = Phase::Battle;
         self.time = 0.0;
+        self.rest = hero::WARM_UP;
+        self.spell = None;
         self.wave_next = 1.0;
         self.unhurt = true;
         self.insured = true;
@@ -431,6 +458,12 @@ impl Game {
         self.gold += gold;
         self.points += points;
         self.report = Some(Report { round: r, points, gold, smashed, flawless: self.unhurt });
+        self.spell = None;
+        if self.hero.is_some() {
+            // Whoever starts late catches up.
+            self.hero_level += if self.hero_level + 1 < r { 2 } else { 1 };
+            self.events.push(Event::HeroLevel(self.hero_level));
+        }
         // Survivors go home and march again next round.
         let mut home: Vec<(Kind, bool)> =
             self.units.iter().filter(|u| u.side == Side::Player).map(|u| (u.kind, u.giant)).collect();
@@ -502,7 +535,7 @@ impl Game {
         self.units.iter().filter(|u| u.side == side).count()
     }
     pub fn army_max(&self) -> usize {
-        16 + 2 * self.techs.level(Tech::Barracks) as usize
+        16 + 2 * self.techs.level(Tech::Barracks) as usize + if self.led_by(Hero::Lincoln) { 4 } else { 0 }
     }
     /// Places taken by everyone you have: on the path, in training and waiting in the base.
     pub fn army(&self) -> usize {
@@ -581,7 +614,8 @@ impl Game {
         self.phase != Phase::Over && self.tower_known(kind) && self.gold >= self.tower_cost(kind)
     }
     pub fn free_spot(&self, at: (f32, f32)) -> bool {
-        map::buildable(at) && self.towers.iter().all(|t| map::dist(t.at, at) > 32.0)
+        let clear = |p: (f32, f32)| map::dist(p, at) > 32.0;
+        map::buildable(at) && self.towers.iter().all(|t| clear(t.at)) && self.hero.iter().all(|h| clear(h.at))
     }
     pub fn build(&mut self, kind: TowerKind, at: (f32, f32)) -> bool {
         if !self.can_tower(kind) || !self.free_spot(at) {
@@ -593,6 +627,116 @@ impl Game {
         self.events.push(Event::Built(at));
         true
     }
+    // ---- The hero ----
+
+    pub fn led_by(&self, hero: Hero) -> bool {
+        self.hero.as_ref().is_some_and(|p| p.hero == hero)
+    }
+    pub fn hero_known(&self, hero: Hero) -> bool {
+        hero as usize <= self.age()
+    }
+    /// Free for the hero who is already here and only moves.
+    pub fn hero_cost(&self, hero: Hero) -> f32 {
+        if self.led_by(hero) { 0.0 } else { hero.about().cost }
+    }
+    pub fn can_hero(&self, hero: Hero) -> bool {
+        self.phase != Phase::Over && self.hero_known(hero) && self.gold >= self.hero_cost(hero)
+    }
+    /// Places a hero or moves the one who is here. Another one goes home and gives back part of the price.
+    pub fn place_hero(&mut self, hero: Hero, at: (f32, f32)) -> bool {
+        if !self.hero_fits(hero, at) {
+            return false;
+        }
+        let old = self.hero.take();
+        let same = old.as_ref().is_some_and(|p| p.hero == hero);
+        let spent = if same { old.as_ref().map_or(0.0, |p| p.spent) } else { hero.about().cost };
+        if !same {
+            self.gold += old.map_or(0.0, |p| (p.spent * 0.6).round()) - spent;
+            self.rest = self.rest.max(hero::WARM_UP);
+        }
+        self.hero = Some(Post { hero, at, cooldown: 0.5, dir: if at.0 < map::MIDDLE { 1.0 } else { -1.0 }, spent });
+        self.events.push(Event::Built(at));
+        true
+    }
+    /// Whether a hero can stand here. Whoever is on the map now makes way.
+    pub fn hero_fits(&self, hero: Hero, at: (f32, f32)) -> bool {
+        let clear = self.towers.iter().all(|t| map::dist(t.at, at) > 32.0);
+        clear && map::buildable(at) && self.can_hero(hero)
+    }
+    pub fn power_ready(&self) -> bool {
+        self.hero.is_some() && self.phase == Phase::Battle && self.hero_level >= hero::POWER_AT && self.rest <= 0.0
+    }
+    /// The hero's power, over the whole map at once.
+    pub fn use_power(&mut self) -> bool {
+        let Some(hero) = self.hero.as_ref().map(|p| p.hero).filter(|_| self.power_ready()) else { return false };
+        self.rest = hero::REST;
+        let force = hero::strength(self.hero_level);
+        self.spell = Some((hero, hero.lasts(self.hero_level)));
+        let hurt = |units: &mut Vec<Unit>, dmg: f32, slow: f32| {
+            for u in units.iter_mut().filter(|u| u.side == Side::Enemy) {
+                let boss = if u.kind == Kind::Boss { 0.5 } else { 1.0 };
+                u.hp -= dmg;
+                u.flash = 1.0;
+                u.slow = u.slow.max(slow * boss);
+            }
+        };
+        match hero {
+            Hero::Ramesses => hurt(&mut self.units, 26.0 * force, 5.0),
+            Hero::Armstrong => hurt(&mut self.units, 60.0 * force, 0.0),
+            Hero::Joan => {
+                self.units.iter_mut().filter(|u| u.side == Side::Player).for_each(|u| u.hp = u.max_hp);
+                let base = &mut self.bases[0];
+                base.hp = (base.hp + base.max_hp * 0.05).min(base.max_hp);
+            }
+            Hero::Lincoln => {
+                let many = (5 + self.hero_level as usize / 5).min(12);
+                for _ in 0..many {
+                    self.bases[0].bench.push_back((Kind::Melee, false));
+                }
+            }
+            Hero::Otzi | Hero::Turing => {}
+        }
+        self.events.push(Event::Power(hero));
+        true
+    }
+    fn hero_step(&mut self) {
+        self.rest = (self.rest - self.dt).max(0.0);
+        if let Some((_, left)) = &mut self.spell {
+            *left -= self.dt;
+            if *left <= 0.0 {
+                self.spell = None;
+            }
+        }
+        let s = hero::stats(self.hero_level);
+        let Some(p) = &mut self.hero else { return };
+        p.cooldown -= self.dt;
+        if p.cooldown > 0.0 {
+            return;
+        }
+        let near = |u: &&Unit| u.side == Side::Enemy && map::dist(map::at(u.x), p.at) < s.range;
+        let Some(u) = self.units.iter().filter(near).min_by(|a, b| a.x.total_cmp(&b.x)) else { return };
+        p.cooldown = s.every;
+        p.dir = if map::at(u.x).0 < p.at.0 { -1.0 } else { 1.0 };
+        self.shots.push(Shot {
+            from: (p.at.0, p.at.1 - 26.0),
+            to_x: u.x,
+            target: Target::Unit(u.id),
+            t: 0.0,
+            time: 0.2,
+            dmg: s.dmg,
+            age: p.hero as usize,
+            tower: Some(TowerKind::Spear),
+            unseen: false,
+            splash: 0.0,
+            slow: 0.0,
+            burn: 0.0,
+            hits_air: true,
+            light: false,
+            by: None,
+        });
+        self.events.push(Event::Shoot);
+    }
+
     /// Whether tower `i` has all there is of `track`.
     pub fn track_full(&self, i: usize, track: Track) -> bool {
         self.towers[i].ups[track as usize] >= track.price().1
@@ -699,16 +843,23 @@ impl Game {
         self.phase != Phase::Over && self.table.as_mut().is_some_and(Table::stand)
     }
     pub fn can_double(&self) -> bool {
-        self.phase != Phase::Over && self.table.as_ref().is_some_and(|t| t.can_double() && self.gold >= t.bet)
+        self.phase != Phase::Over && self.table.as_ref().is_some_and(|t| t.can_double() && self.gold >= t.stake)
+    }
+    pub fn can_split(&self) -> bool {
+        self.phase != Phase::Over && self.table.as_ref().is_some_and(|t| t.can_split() && self.gold >= t.stake)
     }
     pub fn double(&mut self) -> bool {
-        if !self.can_double() {
-            return false;
-        }
-        let extra = self.table.as_ref().map_or(0.0, |t| t.bet);
+        self.can_double() && self.stake_more(Table::double)
+    }
+    pub fn split(&mut self) -> bool {
+        self.can_split() && self.stake_more(Table::split)
+    }
+    /// A move that puts the stake of the hand down once more.
+    fn stake_more(&mut self, act: fn(&mut Table) -> bool) -> bool {
+        let extra = self.table.as_ref().map_or(0.0, |t| t.stake);
         self.gold -= extra;
         self.tally.wagered += extra;
-        self.play_card(Table::double)
+        self.play_card(act)
     }
     fn play_card(&mut self, act: fn(&mut Table) -> bool) -> bool {
         let ok = self.phase != Phase::Over && self.table.as_mut().is_some_and(act);
@@ -801,6 +952,7 @@ impl Game {
         self.march();
         self.release();
         self.towers_step();
+        self.hero_step();
         self.castle_step();
         self.move_units();
         self.support();
@@ -818,7 +970,7 @@ impl Game {
 
     /// Gold each battle second.
     pub fn income(&self) -> f32 {
-        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes) + 0.1 * self.age() as f32)
+        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes) + 0.1 * self.age() as f32 + if self.led_by(Hero::Ramesses) { 0.3 } else { 0.0 })
     }
 
     fn train(&mut self) {
@@ -901,8 +1053,10 @@ impl Game {
     }
 
     fn towers_step(&mut self) {
+        let harder = if self.led_by(Hero::Otzi) { 1.15 } else { 1.0 };
+        let faster = if self.led_by(Hero::Armstrong) { 1.2 } else { 1.0 };
         for i in 0..self.towers.len() {
-            self.towers[i].cooldown -= self.dt;
+            self.towers[i].cooldown -= self.dt * faster;
             if self.towers[i].cooldown > 0.0 {
                 continue;
             }
@@ -928,7 +1082,7 @@ impl Game {
                         TowerKind::Storm => 0.12,
                         _ => 0.45,
                     },
-                    dmg: s.dmg,
+                    dmg: s.dmg * harder,
                     age: t.form(),
                     tower: Some(t.kind),
                     unseen: false,
@@ -998,6 +1152,9 @@ impl Game {
         let blast = 1.0 + 0.2 * self.tech(Tech::BigBombs);
         let crush = 0.1 * self.tech(Tech::Crush);
         let ram = RAM * (1.0 + 0.25 * self.tech(Tech::IronHead));
+        let spell = self.spell.map(|s| s.0);
+        let cheer = if self.led_by(Hero::Joan) { 1.2 } else { 1.0 } * if spell == Some(Hero::Joan) { 1.5 } else { 1.0 };
+        let drag = if self.led_by(Hero::Turing) { 0.9 } else { 1.0 };
         let mut rng = self.rng;
         let snapshot: Vec<(u32, Side, Kind, f32, f32)> =
             self.units.iter().map(|u| (u.id, u.side, u.kind, u.x, enemy_stats(u.kind).half)).collect();
@@ -1008,7 +1165,22 @@ impl Game {
             u.swing = (u.swing - self.dt * 3.0).max(0.0);
             u.flash = (u.flash - self.dt * 6.0).max(0.0);
             u.slow = (u.slow - self.dt).max(0.0);
-            let speed = u.speed * if u.slow > 0.0 { 0.5 } else { 1.0 };
+            let foes = u.side == Side::Enemy;
+            let speed = u.speed * if u.slow > 0.0 { 0.5 } else { 1.0 } * if foes { drag } else { 1.0 };
+            // Warlords shake off half of what holds the others.
+            let will = if u.kind == Kind::Boss { 0.5 } else { 0.0 };
+            match spell {
+                Some(Hero::Otzi) if foes => {
+                    u.x += dir * speed * will * self.dt;
+                    continue;
+                }
+                Some(Hero::Turing) if foes => {
+                    u.x = (u.x - dir * speed * (1.2 - will) * self.dt).min(lane_r() + 36.0);
+                    u.walk += speed * self.dt;
+                    continue;
+                }
+                _ => {}
+            }
             let shoots = shoots(u.kind);
 
             // Closest thing to fight: an enemy unit, or else their base.
@@ -1052,7 +1224,7 @@ impl Game {
                         target: foe.1,
                         t: 0.0,
                         time: if shoots { 0.15 + foe.0.max(0.0) / 420.0 } else { 0.12 },
-                        dmg: u.dmg * force,
+                        dmg: u.dmg * force * if mine { cheer } else { 1.0 },
                         age: u.age,
                         tower: None,
                         unseen: !shoots,
@@ -1239,6 +1411,8 @@ impl Game {
             format!("techs {}", self.techs.save()),
             format!("towers {}", join(towers.collect())),
             format!("bench {}", join(bench.collect())),
+            format!("hero {}", self.hero.iter().map(|p| format!("{}:{}:{}:{}", p.hero as usize, p.at.0, p.at.1, p.spent)).collect::<String>()),
+            format!("fame {}", self.hero_level),
             format!("tally {},{},{},{},{}", t.bets, t.wagered, t.gold_won, t.units_won, t.kills),
         ]
         .join("\n")
@@ -1291,6 +1465,14 @@ impl Game {
         for b in get("bench")?.split(',').filter(|b| !b.is_empty()) {
             let (k, giant) = b.split_once(':')?;
             g.bases[0].bench.push_back((*KINDS.get(k.parse::<usize>().ok()?)?, giant == "1"));
+        }
+        // Heroes came later, so these two lines may be missing.
+        g.hero_level = num("fame").map_or(1, |n| (n as u32).max(1));
+        if let Some(line) = get("hero").filter(|l| !l.is_empty()) {
+            let v: Vec<f32> = line.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+            let [hero, x, y, spent] = v[..] else { return None };
+            let hero = *HEROES.get(hero as usize)?;
+            g.hero = Some(Post { hero, at: (x, y), cooldown: 0.0, dir: 1.0, spent });
         }
         let foes = (num("foes")? as usize).min(BENCH_MAX);
         g.bases[1].bench.extend(std::iter::repeat_n((Kind::Melee, false), foes));

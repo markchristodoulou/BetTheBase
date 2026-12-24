@@ -6,7 +6,7 @@ use crate::units::{base_cost, class, Class, Kind, CLASSES, ENEMIES};
 pub fn power(r: u32) -> f32 {
     GROWTH.powi(r as i32 - 1)
 }
-const GROWTH: f32 = 1.17;
+const GROWTH: f32 = 1.175;
 /// Gold for a kill compared with round 1.
 pub fn wealth(r: u32) -> f32 {
     1.09f32.powi(r as i32 - 1)

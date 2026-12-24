@@ -220,6 +220,54 @@ fn each_tower_is_upgraded_by_itself() {
     assert!(g.track_full(0, Track::Reach) && g.upgrade_cost(0, Track::Reach).is_none());
 }
 
+#[test]
+fn heroes_learn_a_power_for_the_whole_map() {
+    for hero in HEROES {
+        let mut g = Game::new(6);
+        g.techs.0[Tech::FighterUp as usize] = 5;
+        g.gold = 9999.0;
+        assert!(g.place_hero(hero, (345.0, 230.0)) && g.led_by(hero));
+        assert!(!g.build(TowerKind::Spear, (350.0, 230.0)), "somebody stands there");
+        let gold = g.gold;
+        assert!(g.place_hero(hero, (200.0, 230.0)) && g.gold == gold, "moving is free");
+        g.start_round();
+        g.wave.clear();
+        g.spawn(Side::Player, Kind::Guard, false);
+        g.spawn(Side::Enemy, Kind::Brute, false);
+        let far = 1200.0;
+        g.units[0].hp = 1.0;
+        g.units[1].x = far;
+        g.units.iter_mut().for_each(|u| u.speed = 0.0);
+        run(&mut g, hero::WARM_UP * 2.5);
+        g.units.iter_mut().for_each(|u| u.speed = 30.0);
+        assert!(!g.use_power(), "not learned yet");
+        g.units[1].x = far;
+        g.hero_level = hero::POWER_AT;
+        let (hp, bench) = (g.units[1].hp, g.bases[0].bench.len());
+        g.units[0].hp = 1.0;
+        assert!(g.use_power() && !g.use_power(), "{hero:?} rests after it");
+        run(&mut g, 1.0);
+        match hero {
+            Hero::Otzi => assert_eq!(g.units[1].x, far),
+            Hero::Turing => assert!(g.units[1].x > far),
+            Hero::Joan => assert!(g.units[0].hp > 1.0),
+            Hero::Lincoln => assert!(g.units.len() + g.bases[0].bench.len() > 2 + bench),
+            _ => assert!(g.units.iter().find(|u| u.side == Side::Enemy).is_none_or(|u| u.hp < hp)),
+        }
+        let back = Game::load(&g.save(), 1).unwrap();
+        assert!(back.led_by(hero) && back.hero_level == hero::POWER_AT);
+    }
+    // Later heroes wait for their age, and swapping gives back part of the price.
+    let mut g = Game::new(6);
+    g.gold = 1000.0;
+    assert!(!g.place_hero(Hero::Joan, (345.0, 230.0)) && g.place_hero(Hero::Otzi, (345.0, 230.0)) && g.gold == 880.0);
+    g.techs.0[Tech::FighterUp as usize] = 1;
+    assert!(g.place_hero(Hero::Ramesses, (345.0, 230.0)) && g.gold == 772.0);
+    // Saves from before there were heroes have neither line.
+    let old: Vec<String> = g.save().lines().filter(|l| !l.starts_with("hero") && !l.starts_with("fame")).map(String::from).collect();
+    assert!(Game::load(&old.join("\n"), 1).is_some_and(|g| g.hero.is_none() && g.hero_level == 1));
+}
+
 // ---- Bots that play whole games ----
 
 #[derive(Clone, Copy)]
@@ -231,6 +279,7 @@ struct Plan {
     towers: usize,
     army: bool,
     tech: bool,
+    hero: bool,
     mix: Mix,
 }
 /// Which troops a bot trains.
@@ -358,7 +407,17 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
             let kinds = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Spear, TowerKind::Storm];
             let k = kinds[mine % 5];
             let k = if g.tower_known(k) { k } else { TowerKind::Spear };
-            g.build(k, SPOTS[mine]);
+            g.build(k, SPOTS[mine + 1]);
+        }
+        if p.hero && g.round > 1 {
+            // The newest hero once it is no longer much of the purse
+            let new = HEROES[g.age()];
+            if !g.led_by(new) && g.gold > g.hero_cost(new) * if g.hero.is_some() { 3.0 } else { 1.0 } {
+                g.place_hero(new, SPOTS[0]);
+            }
+            if g.units.iter().filter(|u| u.side == Side::Enemy).count() >= 5 {
+                g.use_power();
+            }
         }
         if p.army && (mine >= want || g.army() < 4) {
             let r = g.rand();
@@ -395,13 +454,14 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
 #[test]
 fn balance() {
     let n: u64 = std::env::var("GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
-    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, mix: Mix::Any };
+    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, hero: true, mix: Mix::Any };
     let plans = [
-        Plan { name: "nothing at all", towers: 0, army: false, tech: false, ..all },
-        Plan { name: "no tech", tech: false, ..all },
+        Plan { name: "nothing at all", towers: 0, army: false, tech: false, hero: false, ..all },
+        Plan { name: "no tech", hero: false, tech: false, ..all },
         Plan { name: "army and tech", towers: 0, ..all },
         Plan { name: "towers and tech", army: false, ..all },
         all,
+        Plan { name: "everything but a hero", hero: false, ..all },
         Plan { name: "everything, small bets", bets: 0.05, share: 0.1, ..all },
         Plan { name: "everything, big bets", bets: 0.05, share: 0.5, ..all },
         Plan { name: "everything, all in a lot", bets: 0.3, share: 1.0, ..all },
@@ -448,11 +508,11 @@ fn balance() {
         means.push(runs.iter().map(|r| r.0 as f32).sum::<f32>() / n as f32);
     }
     // A few games say little about this, so it is only judged over many.
-    assert!(n < 60 || means[8] > means[9], "bringing the right types must beat bringing the wrong ones");
+    assert!(n < 60 || means[9] > means[10], "bringing the right types must beat bringing the wrong ones");
     assert!(mids[0] <= 2, "doing nothing must lose");
     assert!(mids[4] > mids[1] + 3, "tech must matter");
     assert!(n < 60 || means[4] + 2.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
-    assert!(mids[7] <= mids[4] + 1, "going all in all the time must not be the best plan");
+    assert!(mids[8] <= mids[4] + 1, "going all in all the time must not be the best plan");
 }
 
 #[test]

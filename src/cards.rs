@@ -85,6 +85,8 @@ pub enum Finish {
     Push,
     Lose,
     Bust,
+    /// How many of the hands of a split pair won.
+    Split(u8),
     /// Which side won a baccarat hand.
     Side(Pick),
     /// Where the roulette ball stopped.
@@ -103,9 +105,23 @@ pub struct Dealt {
     pub at: f32,
 }
 
+/// A blackjack hand of a split pair that is over, or still waits for its turn.
+pub struct Hand {
+    pub cards: Vec<Dealt>,
+    pub bet: f32,
+}
+/// Most hands one deal can be split into.
+pub const HANDS: usize = 3;
+
 pub struct Table {
     pub rules: Rules,
+    /// Everything staked, over all hands.
     pub bet: f32,
+    /// What is staked on the hand being played.
+    pub stake: f32,
+    /// The hands before and after the one being played, after a split.
+    pub played: Vec<Hand>,
+    pub waiting: Vec<Hand>,
     /// Your hand in blackjack, the Player hand in baccarat.
     pub you: Vec<Dealt>,
     /// The dealer in blackjack, the Banker hand in baccarat.
@@ -153,13 +169,16 @@ impl Table {
     pub fn new(rules: Rules, bet: f32, mut rand: impl FnMut() -> f32) -> Table {
         let mut decks: Vec<Card> =
             (0..312).map(|i| Card { rank: (i % 13) as u8 + 1, suit: (i / 13 % 4) as u8 }).collect();
-        // The longest possible blackjack hand pair is under 40 cards.
-        let shoe = (0..40).map(|_| decks.swap_remove((rand() * decks.len() as f32) as usize)).collect();
+        // Three hands and the dealer never need this many.
+        let shoe = (0..70).map(|_| decks.swap_remove((rand() * decks.len() as f32) as usize)).collect();
         let pocket = (rand() * 37.0) as u8;
         Table {
             pocket,
             rules,
             bet,
+            stake: bet,
+            played: vec![],
+            waiting: vec![],
             you: vec![],
             house: vec![],
             hole: rules == Rules::Blackjack,
@@ -199,8 +218,7 @@ impl Table {
         }
         self.deal(true, 0.5);
         match self.yours() {
-            22.. => self.stage = Stage::Settling,
-            21 => self.stage = Stage::House,
+            21.. => self.next_hand(),
             _ => {}
         }
         true
@@ -208,8 +226,8 @@ impl Table {
     pub fn stand(&mut self) -> bool {
         let ok = self.stage == Stage::YourTurn;
         if ok {
-            self.stage = Stage::House;
             self.wait = 0.3;
+            self.next_hand();
         }
         ok
     }
@@ -221,10 +239,48 @@ impl Table {
         if !self.can_double() {
             return false;
         }
-        self.bet *= 2.0;
+        self.bet += self.stake;
+        self.stake *= 2.0;
         self.deal(true, 0.7);
-        self.stage = if self.yours() > 21 { Stage::Settling } else { Stage::House };
+        self.next_hand();
         true
+    }
+    pub fn can_split(&self) -> bool {
+        self.can_double()
+            && self.you[0].card.rank.min(10) == self.you[1].card.rank.min(10)
+            && self.played.len() + self.waiting.len() + 1 < HANDS
+    }
+    /// Makes two hands out of a pair, each with a stake of its own. The caller takes the extra gold.
+    pub fn split(&mut self) -> bool {
+        if !self.can_split() {
+            return false;
+        }
+        self.bet += self.stake;
+        let card = self.you.pop().into_iter().collect();
+        self.waiting.insert(0, Hand { cards: card, bet: self.stake });
+        self.second_card();
+        true
+    }
+    /// A split hand gets its second card. Split aces get only that one.
+    fn second_card(&mut self) {
+        let ace = self.you[0].card.rank == 1;
+        self.deal(true, 0.5);
+        if ace || self.yours() == 21 {
+            self.next_hand();
+        }
+    }
+    /// Moves on to the next hand of a split pair, or to the dealer after the last one.
+    fn next_hand(&mut self) {
+        if !self.waiting.is_empty() {
+            let next = self.waiting.remove(0);
+            let cards = std::mem::replace(&mut self.you, next.cards);
+            self.played.push(Hand { cards, bet: self.stake });
+            self.stake = next.bet;
+            self.second_card();
+            return;
+        }
+        let alive = self.yours() <= 21 || self.played.iter().any(|h| self.total(&h.cards) <= 21);
+        self.stage = if alive { Stage::House } else { Stage::Settling };
     }
 
     pub fn step(&mut self) -> Option<TableEvent> {
@@ -246,7 +302,7 @@ impl Table {
             return None;
         }
         let dealt = self.you.len() + self.house.len();
-        if dealt < 4 {
+        if self.stage == Stage::Dealing && dealt < 4 {
             return self.deal(dealt % 2 == 0, 0.5);
         }
         if self.stage == Stage::Settling {
@@ -306,6 +362,17 @@ impl Table {
     fn settle(&mut self) {
         let (y, h) = (self.yours(), self.total(&self.house));
         let (finish, pays) = match self.rules {
+            Rules::Blackjack if !self.played.is_empty() => {
+                // Every hand against the dealer by itself. An ace and a ten made by splitting are a plain 21.
+                let mine = self.played.iter().map(|p| (self.total(&p.cards), p.bet)).chain([(y, self.stake)]);
+                let (mut won, mut back) = (0, 0.0);
+                for (total, bet) in mine {
+                    let pays = split_pays(total, h);
+                    won += (pays > 1.0) as u8;
+                    back += bet * pays;
+                }
+                (Finish::Split(won), back / self.bet)
+            }
             Rules::Blackjack => {
                 let natural = |hand: &[Dealt], t: u32| hand.len() == 2 && t == 21;
                 match (natural(&self.you, y), natural(&self.house, h)) {
@@ -338,6 +405,16 @@ impl Table {
         self.finish = Some(finish);
         self.back = self.bet * pays;
         self.stage = Stage::Done;
+    }
+}
+
+/// What a hand of a split pair hands back for each gold staked on it.
+pub fn split_pays(yours: u32, house: u32) -> f32 {
+    match yours {
+        22.. => 0.0,
+        _ if house > 21 || yours > house => 2.0,
+        _ if yours == house => 1.0,
+        _ => 0.0,
     }
 }
 
@@ -415,6 +492,39 @@ mod tests {
     }
 
     #[test]
+    fn pairs_split_into_hands_of_their_own() {
+        // Order: you, house, you, house, then the second cards and what is asked for.
+        let play = |ranks: &[u8], moves: &str| {
+            let mut moves = moves.chars();
+            finish(rigged(Rules::Blackjack, ranks), move |t| {
+                assert!(match moves.next().expect("a move is asked for") {
+                    'p' => t.split(),
+                    'h' => t.hit(),
+                    'd' => t.double(),
+                    _ => t.stand(),
+                });
+            })
+        };
+        let told = |t: &Table| (t.finish, t.bet, t.back, t.played.len());
+        // Eights: 18 and 19 against 17.
+        assert_eq!(told(&play(&[8, 10, 8, 7, 10, 1], "pss")), (Some(Finish::Split(2)), 200.0, 400.0, 1));
+        // One goes over, the other is doubled and wins.
+        assert_eq!(told(&play(&[8, 10, 8, 7, 7, 10, 3, 10], "phd")), (Some(Finish::Split(1)), 300.0, 400.0, 1));
+        // Both over: the dealer only turns the card.
+        let t = play(&[8, 10, 8, 6, 7, 10, 7, 10], "phh");
+        assert_eq!((told(&t), t.house.len()), ((Some(Finish::Split(0)), 200.0, 0.0, 1), 2));
+        // Aces get one card each, and 21 pays even money.
+        assert_eq!(told(&play(&[1, 10, 1, 7, 13, 5], "p")), (Some(Finish::Split(1)), 200.0, 200.0, 1));
+        // Another eight can be split once more, but not a third time.
+        assert_eq!(told(&play(&[8, 10, 8, 7, 8, 10, 10, 10], "ppsss")), (Some(Finish::Split(3)), 300.0, 600.0, 2));
+        let mut t = rigged(Rules::Blackjack, &[9, 10, 8, 7]);
+        while t.stage != Stage::YourTurn {
+            t.step();
+        }
+        assert!(!t.can_split() && !t.split() && t.can_double());
+    }
+
+    #[test]
     fn roulette_bets_cover_what_they_say() {
         let mut sorted = WHEEL.to_vec();
         sorted.sort();
@@ -478,7 +588,10 @@ mod tests {
                 let t = finish(Table::new(Rules::Blackjack, 1.0, &mut rand), |t| {
                     let (y, soft) = blackjack_total(t.you.iter().map(|d| d.card));
                     let up = t.house_showing();
-                    if !basic {
+                    let one = t.you[0].card.rank.min(10);
+                    if basic && t.can_split() && (one == 1 || one == 8 || (one == 9 && up != 7 && up < 10) || (one < 8 && one != 5 && one != 4 && (2..=6).contains(&up))) {
+                        t.split();
+                    } else if !basic {
                         // "Copy the dealer": what a beginner might do.
                         if y < 17 { t.hit() } else { t.stand() };
                     } else if t.can_double() && !soft && (y == 11 || (y == 10 && up <= 9) || (y == 9 && (3..=6).contains(&up))) {

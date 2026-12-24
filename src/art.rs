@@ -2,7 +2,7 @@
 
 use macroquad::prelude::*;
 use sim::cards::{is_red, WHEEL};
-use sim::{map, Class, Kind, Side, Sym, TowerKind, KINDS};
+use sim::{map, Class, Hero, Kind, Side, Sym, TowerKind, KINDS};
 
 pub const fn rgb(h: u32) -> Color {
     Color::new(((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0, 1.0)
@@ -807,6 +807,143 @@ impl Fig {
             }
         }
     }
+    // ---- Heroes ----
+
+    /// The figures from history. `act` runs from 1 to 0 after each shot.
+    pub fn hero(mut self, hero: Hero, cloth: Color, act: f32) -> Fig {
+        let up = 9.0 * act;
+        let gold = GOLD;
+        match hero {
+            Hero::Otzi => {
+                let fur = rgb(0x8a6340);
+                // A grass cape, striped fur and a bearskin cap
+                self.poly(&[(-15.0, 9.0), (4.0, 9.0), (4.0, 36.0), (-7.0, 36.0)], rgb(0xb79a55));
+                self.legs(0.0, rgb(0x6f4c33));
+                self.poly(&[(-10.0, 10.0), (10.0, 10.0), (8.0, 34.0), (-7.0, 34.0)], fur);
+                for x in [-4.0, 4.0] {
+                    self.cap((x, 13.0), (x, 30.0), 1.4, rgb(0xd9bd92));
+                }
+                self.cap((-8.0, 19.0), (9.0, 19.0), 1.8, cloth);
+                self.face(2.0, 43.0, SKIN);
+                self.poly(&[(-5.0, 40.0), (12.0, 40.0), (9.0, 30.0), (2.0, 27.0), (-3.0, 32.0)], HAIR);
+                self.eye(7.5, 44.0);
+                self.cap((-6.0, 51.0), (7.0, 52.0), 5.5, rgb(0x4d3324));
+                // The copper axe
+                self.cap((15.0, 17.0 + up), (20.0, 48.0 + up), 1.8, WOOD);
+                self.poly(&[(17.0, 50.0 + up), (30.0, 54.0 + up), (31.0, 44.0 + up), (18.0, 45.0 + up)], rgb(0xd97b3f));
+                self.cap((4.0, 28.0), (16.0, 26.0 + up), 3.2, fur);
+            }
+            Hero::Ramesses => {
+                let skin = rgb(0xc98a55);
+                self.legs(0.0, skin);
+                self.poly(&[(-10.0, 10.0), (10.0, 10.0), (7.0, 23.0), (-7.0, 23.0)], CREAM);
+                self.poly(&[(-3.0, 9.0), (4.0, 9.0), (3.0, 22.0), (-1.0, 22.0)], cloth);
+                self.cap((0.0, 23.0), (0.0, 29.0), 8.0, skin);
+                self.cap((-6.0, 33.0), (7.0, 33.0), 3.6, gold);
+                // The striped headcloth with a cobra on the brow, and the false beard
+                self.poly(&[(-13.0, 29.0), (-10.0, 50.0), (0.0, 57.0), (10.0, 52.0), (11.0, 47.0), (0.0, 46.0), (-3.0, 29.0)], rgb(0x2b5fa8));
+                for (y, x) in [(34.0, -11.0), (40.0, -10.5), (46.0, -9.5)] {
+                    self.cap((x, y), (x + 7.0, y), 1.3, gold);
+                }
+                self.face(3.0, 42.0, skin);
+                self.cap((-7.0, 50.0), (10.0, 50.0), 1.9, gold);
+                self.dot(11.0, 54.0, 2.4, gold);
+                self.eye(8.0, 42.5);
+                self.cap((9.0, 33.0), (10.0, 27.0), 1.8, rgb(0x2b5fa8));
+                // The crook
+                self.cap((17.0, 8.0 + up), (17.0, 46.0 + up), 1.7, gold);
+                self.cap((17.0, 46.0 + up), (22.0, 51.0 + up), 1.7, gold);
+                self.cap((22.0, 51.0 + up), (26.0, 46.0 + up), 1.7, gold);
+                self.cap((5.0, 28.0), (17.0, 26.0 + up), 3.0, skin);
+            }
+            Hero::Joan => {
+                // Her white banner flies behind her.
+                self.cap((-13.0, 6.0), (-13.0, 70.0), 1.6, WOOD);
+                self.poly(&[(-14.0, 69.0), (-14.0, 47.0), (-42.0, 52.0), (-35.0, 59.0), (-42.0, 66.0)], CREAM);
+                self.cap((-24.0, 54.0), (-24.0, 63.0), 1.8, gold);
+                self.cap((-28.0, 58.0), (-20.0, 58.0), 1.6, gold);
+                self.legs(0.0, STEEL);
+                self.poly(&[(-9.0, 12.0), (9.0, 12.0), (7.0, 23.0), (-7.0, 23.0)], cloth);
+                self.cap((0.0, 23.0), (0.0, 29.0), 8.5, STEEL);
+                self.cap((-2.0, 27.0), (5.0, 27.0), 1.2, WHITE);
+                // Short hair cut like a page's
+                self.cap((-6.0, 39.0), (-5.0, 48.0), 5.0, HAIR);
+                self.face(2.0, 43.0, SKIN);
+                self.cap((-5.0, 51.0), (7.0, 51.0), 4.0, HAIR);
+                self.eye(7.5, 42.5);
+                self.cap((-8.0, 28.0), (-13.0, 32.0), 3.0, STEEL);
+                self.cap((16.0, 25.0 + up), (32.0, 45.0 + up), 1.8, rgb(0xe4eaec));
+                self.cap((13.0, 30.0 + up), (20.0, 25.0 + up), 1.6, gold);
+                self.cap((5.0, 28.0), (15.0, 24.0 + up), 3.1, STEEL);
+            }
+            Hero::Lincoln => {
+                let black = rgb(0x2c2733);
+                self.legs(0.0, black);
+                self.poly(&[(-10.0, 7.0), (9.0, 7.0), (8.0, 32.0), (-7.0, 32.0)], black);
+                self.poly(&[(1.0, 21.0), (8.0, 21.0), (7.0, 35.0), (3.0, 35.0)], CREAM);
+                self.poly(&[(3.0, 32.0), (8.0, 34.0), (8.0, 29.0)], cloth);
+                self.face(2.0, 45.0, SKIN);
+                // A beard without a moustache, and the tall hat
+                self.cap((-5.0, 43.0), (-1.0, 37.5), 2.6, HAIR);
+                self.cap((-1.0, 37.0), (8.0, 36.5), 3.2, HAIR);
+                self.eye(7.5, 46.0);
+                self.poly(&[(-7.0, 52.0), (9.0, 52.0), (8.0, 76.0), (-6.0, 76.0)], black);
+                self.cap((-11.0, 52.0), (13.0, 52.0), 1.8, black);
+                self.cap((-5.5, 56.0), (7.5, 56.0), 1.6, cloth);
+                // A speech in his hand
+                self.poly(&[(14.0, 20.0 + up), (27.0, 23.0 + up), (25.0, 39.0 + up), (12.0, 36.0 + up)], CREAM);
+                for y in [27.0, 31.0] {
+                    self.cap((16.5, y + up), (22.0, y + 1.0 + up), 0.7, STONE);
+                }
+                self.cap((4.0, 29.0), (15.0, 25.0 + up), 3.2, black);
+            }
+            Hero::Turing => {
+                // His machine, full of turning drums
+                self.poly(&[(-34.0, 2.0), (-11.0, 2.0), (-11.0, 42.0), (-34.0, 42.0)], GUNMETAL);
+                for i in 0..6 {
+                    let (x, y) = (-28.0 + (i % 2) as f32 * 11.0, 10.0 + (i / 2) as f32 * 12.0);
+                    self.dot(x, y, 3.6, [gold, cloth, rgb(0xd86a4a)][i / 2]);
+                }
+                let tweed = rgb(0x8a7552);
+                self.legs(0.0, rgb(0x4c4a55));
+                self.cap((0.0, 18.0), (0.0, 29.0), 8.5, tweed);
+                self.poly(&[(2.0, 23.0), (8.0, 25.0), (7.0, 36.0), (3.0, 36.0)], CREAM);
+                self.cap((6.0, 24.0), (6.0, 32.0), 1.3, cloth);
+                self.face(2.0, 43.0, SKIN);
+                // Dark hair with a neat parting
+                self.cap((-6.0, 43.0), (-5.0, 50.0), 3.0, INK);
+                self.cap((-4.0, 51.5), (9.0, 51.0), 3.4, rgb(0x3a2a2c));
+                self.eye(7.5, 43.0);
+                // A strip of code
+                self.poly(&[(13.0, 24.0 + up), (36.0, 28.0 + up), (36.0, 35.0 + up), (13.0, 31.0 + up)], CREAM);
+                for i in 0..4 {
+                    self.dot(17.5 + i as f32 * 5.0, 28.4 + i as f32 * 0.9 + up, 0.9, INK);
+                }
+                self.cap((3.0, 28.0), (14.0, 26.0 + up), 3.1, tweed);
+            }
+            Hero::Armstrong => {
+                // A flag on a stiff wire, since there is no wind up there
+                self.cap((-17.0, 2.0), (-17.0, 66.0), 1.4, STEEL);
+                self.poly(&[(-18.0, 65.0), (-18.0, 48.0), (-44.0, 48.0), (-44.0, 65.0)], cloth);
+                self.dot(-31.0, 56.5, 4.0, WHITE);
+                self.cap((-5.0, 15.0), (-6.0, 4.0), 5.0, SUIT);
+                self.cap((5.0, 15.0), (6.0, 4.0), 5.0, SUIT);
+                self.cap((-11.0, 20.0), (-11.0, 36.0), 5.5, STEEL);
+                self.cap((0.0, 20.0), (0.0, 31.0), 11.0, SUIT);
+                self.poly(&[(1.0, 20.0), (9.0, 20.0), (9.0, 28.0), (1.0, 28.0)], GUNMETAL);
+                self.dot(3.5, 24.0, 1.4, rgb(0xd86a4a));
+                self.dot(6.8, 24.0, 1.4, cloth);
+                self.dot(2.0, 48.0, 13.0, SUIT);
+                // The golden visor, with a glint
+                self.cap((4.0, 48.0), (9.0, 48.0), 7.5, rgb(0xe0a030));
+                self.cap((8.0, 52.0), (11.0, 51.0), 1.3, WHITE);
+                self.cap((5.0, 30.0), (19.0, 29.0 + up), 4.6, SUIT);
+                self.dot(20.0, 29.0 + up, 4.0, GUNMETAL);
+            }
+        }
+        self
+    }
+
     fn plus(&mut self, x: f32, y: f32, k: f32) {
         let green = rgb(0x3fbf74);
         self.cap((x - 4.0 * k, y), (x + 4.0 * k, y), 1.7 * k, green);

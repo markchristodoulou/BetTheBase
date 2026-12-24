@@ -434,6 +434,7 @@ impl App {
         let (x, y) = self.sheet(900.0, 560.0);
         let age = self.game.age();
         let (colour, _, casino) = CASINOS[age];
+        let hero = HEROES[age].about();
         self.text(&format!("Welcome to {}!", THE_AGE[age]), W / 2.0, y + 84.0, 48.0, rgb(0xa92a2c), 0.5);
         // The castle in its own window
         let r = Rect::new(x + 46.0, y + 116.0, 372.0, 320.0);
@@ -443,7 +444,8 @@ impl App {
         self.fit.clip(Some(r));
         base(Side::Player, age, r.x + 262.0, r.y + 262.0, 1.15, 0.0, self.clock);
         let us = team(Side::Player);
-        Fig::new(r.x + 314.0, r.y + 296.0, 1.0, 1.25).unit(Kind::Melee, age, us, 0.0, 0.0).draw(0.0, false);
+        Fig::new(r.x + 318.0, r.y + 296.0, 1.0, 1.25).unit(Kind::Melee, age, us, 0.0, 0.0).draw(0.0, false);
+        Fig::new(r.x + 82.0, r.y + 302.0, 1.0, 1.35).hero(HEROES[age], us, 0.0).draw(0.0, false);
         self.fit.clip(None);
         let sign = Rect::new(r.x + 120.0, r.y + 122.0, 134.0, 38.0);
         rrect(sign.x - 4.0, sign.y - 4.0, sign.w + 8.0, sign.h + 8.0, 10.0, INK);
@@ -456,9 +458,10 @@ impl App {
             (casino.to_string(), format!("The jackpot now pays {} times the bet", num(slots::jackpot(age)))),
             ("A richer land".to_string(), "10% more steady gold".to_string()),
             ("New forms".to_string(), "Troops learn them, towers buy them".to_string()),
+            (format!("A new hero: {}", hero.name), hero.bonus.to_string()),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
-            let ly = y + 146.0 + i as f32 * 78.0;
+            let ly = y + 136.0 + i as f32 * 67.0;
             coin(x + 460.0, ly - 1.0, 13.0);
             self.text(head, x + 488.0, ly + 6.0, 27.0, rgb(0xa92a2c), 0.0);
             self.text(line, x + 488.0, ly + 32.0, 19.0, INK, 0.0);
@@ -482,27 +485,34 @@ impl App {
         let rows = [
             ("Beat round after round", "A round ends when every enemy is beaten or their base falls. There is no last round."),
             ("Buy troops, place towers", "New troops join in the first rounds. Towers fit anywhere beside the path. Click one to upgrade it."),
+            ("Bring a hero", "One figure from history at a time gives you a bonus, and soon a power over the whole map."),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
             ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),
             ("Keep your base standing", "The run ends when your base has no health left. It heals a little after each round."),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
-            let ly = y + 118.0 + i as f32 * 79.0;
+            let ly = y + 114.0 + i as f32 * 69.0;
             let (sx, foot) = (x + 76.0, ly + 38.0);
             let us = team(Side::Player);
             match i {
                 0 => Fig::new(sx, foot, -1.0, 0.95).unit(Kind::Brute, 0, team(Side::Enemy), 0.0, 0.0).draw(0.0, false),
                 1 => Fig::new(sx, foot, 1.0, 0.95).tower(TowerKind::Spear, 0, us, 0.0).draw(0.0, false),
-                2 => {
+                2 => Fig::new(sx, foot, 1.0, 0.85).hero(Hero::Otzi, us, 0.0).draw(0.0, false),
+                3 => {
                     for (k, c) in CLASSES.into_iter().enumerate() {
                         let a = k as f32 * std::f32::consts::TAU / 3.0 - std::f32::consts::FRAC_PI_2;
                         badge(c, sx + a.cos() * 19.0, ly + 10.0 + a.sin() * 19.0, 13.0);
                     }
                 }
-                3 => symbol(Sym::Coin, sx, ly + 8.0, 0.8, 0),
-                4 => Fig::new(sx, foot, 1.0, 0.95).unit(Kind::Melee, 2, us, 0.0, 0.0).draw(0.0, false),
-                _ => base(Side::Player, 0, sx + 34.0, foot, 0.36, 0.0, self.clock),
+                4 => symbol(Sym::Coin, sx, ly + 8.0, 0.8, 0),
+                5 => Fig::new(sx, foot, 1.0, 0.95).unit(Kind::Melee, 2, us, 0.0, 0.0).draw(0.0, false),
+                _ => {
+                    // The wall goes on for a long way, so only its end is shown.
+                    self.fit.clip(Some(Rect::new(sx - 40.0, ly - 40.0, 84.0, 84.0)));
+                    base(Side::Player, 0, sx + 34.0, foot, 0.36, 0.0, self.clock);
+                    self.fit.clip(None);
+                }
             }
             self.text(head, x + 134.0, ly, 26.0, rgb(0xa92a2c), 0.0);
             self.text(line, x + 134.0, ly + 28.0, 18.0, INK, 0.0);
