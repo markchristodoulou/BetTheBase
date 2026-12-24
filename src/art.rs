@@ -2,7 +2,7 @@
 
 use macroquad::prelude::*;
 use sim::cards::{is_red, WHEEL};
-use sim::{map, Class, Kind, Side, Sym, TowerKind};
+use sim::{map, Class, Kind, Side, Sym, TowerKind, KINDS};
 
 pub const fn rgb(h: u32) -> Color {
     Color::new(((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0, 1.0)
@@ -27,6 +27,20 @@ const STEEL: Color = rgb(0xb9c3c9);
 const BONE: Color = rgb(0xf5ead0);
 const FUR: Color = rgb(0x9c5a35);
 const STONE: Color = rgb(0x8d8078);
+const BRONZE: Color = rgb(0xc17f3a);
+const GUNMETAL: Color = rgb(0x5d5864);
+const SUIT: Color = rgb(0xe9edf2);
+const DARK: Color = rgb(0x26304a);
+
+/// Light of the Space Age: teal for the player, red for the enemy.
+fn glow(cloth: Color) -> Color {
+    mix(cloth, WHITE, 0.4)
+}
+/// The colour for this age out of six, blending while one age turns into the next.
+fn aged(era: f32, colours: [u32; 6]) -> Color {
+    let i = (era.max(0.0) as usize).min(5);
+    mix(rgb(colours[i]), rgb(colours[(i + 1).min(5)]), (era - i as f32).clamp(0.0, 1.0))
+}
 
 pub fn team(side: Side) -> Color {
     if side == Side::Player { rgb(0x2a9d9a) } else { rgb(0xcf3f34) }
@@ -466,20 +480,20 @@ impl Fig {
 
     /// A sprinter with two knives, leaning into the run.
     fn raider(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
-        let trousers = [SKIN, rgb(0x6d4a33), rgb(0x4a4650)][age];
+        let trousers = [SKIN, rgb(0x8a5a34), rgb(0x6d4a33), rgb(0x55617a), rgb(0x4a4650), SUIT][age];
         let g = (walk * 0.17).sin() * 13.0;
         self.cap((-2.0, 17.0), (-4.0 + g, 4.0), 3.4, trousers);
         self.cap((1.0, 17.0), (1.0 - g, 4.0), 3.4, trousers);
         // Scarf streaming behind
         self.cap((3.0, 34.0), (-14.0, 37.0 + g * 0.15), 2.4, cloth);
         self.cap((-14.0, 37.0 + g * 0.15), (-24.0, 33.0 - g * 0.2), 2.0, cloth);
-        self.cap((-1.0, 19.0), (5.0, 28.0), 7.5, [HAIR, rgb(0x4b5a48), rgb(0x3a3844)][age]);
+        self.cap((-1.0, 19.0), (5.0, 28.0), 7.5, [HAIR, BRONZE, rgb(0x4b5a48), DARK, rgb(0x3a3844), GUNMETAL][age]);
         self.face(10.0, 41.0, SKIN);
         self.cap((2.0, 47.0), (9.0, 50.0), 4.0, INK);
         self.cap((1.0, 45.0), (18.0, 45.0), 1.8, cloth);
         self.eye(15.0, 41.5);
         let stab = if swing > 0.0 { (1.0 - (swing - 0.5).abs() * 2.0) * 9.0 } else { 0.0 };
-        let blade = if age == 0 { BONE } else { rgb(0xe4eaec) };
+        let blade = [BONE, BRONZE, rgb(0xe4eaec), rgb(0xe4eaec), rgb(0xe4eaec), glow(cloth)][age];
         for (x, y, reach) in [(12.0, 22.0, stab), (15.0, 29.0, 9.0 - stab)] {
             self.cap((4.0, 28.0), (x + reach, y), 2.8, SKIN);
             self.cap((x + reach, y), (x + reach + 11.0, y + 4.0), 1.7, blade);
@@ -487,7 +501,7 @@ impl Fig {
     }
     fn brute(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         let push = if swing > 0.0 { (1.0 - (swing - 0.5).abs() * 2.0) * 9.0 } else { 0.0 };
-        let shield = [WOOD, STEEL, rgb(0x5d5864)][age];
+        let shield = [WOOD, BRONZE, STEEL, mix(WOOD, INK, 0.25), GUNMETAL, glow(cloth)][age];
         self.legs(walk, mix(SKIN, INK, 0.12));
         self.cap((-2.0, 22.0), (0.0, 34.0), 14.0, SKIN);
         self.cap((-10.0, 20.0), (9.0, 20.0), 6.0, cloth);
@@ -499,9 +513,9 @@ impl Fig {
         self.dot(17.0 + push, 29.0, 5.0, cloth);
         self.dot(17.0 + push, 29.0, 2.0, GOLD);
     }
-    fn shaman(&mut self, cloth: Color, walk: f32, swing: f32) {
+    fn shaman(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         self.legs(walk, SKIN);
-        self.poly(&[(-11.0, 8.0), (11.0, 8.0), (7.0, 35.0), (-6.0, 35.0)], rgb(0x5a3a7a));
+        self.poly(&[(-11.0, 8.0), (11.0, 8.0), (7.0, 35.0), (-6.0, 35.0)], [rgb(0x5a3a7a), rgb(0x8a4a34), rgb(0x5a3a7a), DARK, rgb(0x4b5a48), GUNMETAL][age]);
         self.cap((-8.0, 16.0), (8.0, 16.0), 1.6, cloth);
         // A mask with feathers
         for (x, c) in [(-8.0, RED), (0.0, GOLD), (8.0, rgb(0x3c8f55))] {
@@ -519,8 +533,19 @@ impl Fig {
     }
     fn balloon(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         let y = 34.0 + (walk * 0.05).sin() * 4.0;
-        if age == 2 {
-            // By the modern age it is an airship.
+        if age == 5 {
+            // In space it is a saucer.
+            let y = y + 6.0;
+            self.cap((-9.0, y + 34.0), (9.0, y + 34.0), 13.0, rgb(0xa9d3e2));
+            self.face(0.0, y + 36.0, rgb(0x8fce7a));
+            self.eye(4.0, y + 37.0);
+            self.cap((-30.0, y + 22.0), (30.0, y + 22.0), 9.0, GUNMETAL);
+            self.cap((-34.0, y + 22.0), (34.0, y + 22.0), 3.0, cloth);
+            for x in [-20.0, 0.0, 20.0] {
+                self.dot(x, y + 15.0, 3.4, GOLD);
+            }
+        } else if age >= 3 {
+            // By the Civil War it is an airship.
             self.poly(&[(-34.0, y + 50.0), (-46.0, y + 62.0), (-46.0, y + 28.0), (-34.0, y + 40.0)], mix(cloth, INK, 0.3));
             self.cap((-20.0, y + 45.0), (20.0, y + 45.0), 17.0, cloth);
             self.cap((-22.0, y + 45.0), (24.0, y + 45.0), 2.0, CREAM);
@@ -540,7 +565,7 @@ impl Fig {
     }
     fn boss(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         let hit = if swing > 0.0 { (1.0 - (swing - 0.5).abs() * 2.0).max(0.0) } else { 0.0 };
-        let plate = [FUR, STEEL, rgb(0x5d5864)][age];
+        let plate = [FUR, BRONZE, STEEL, DARK, GUNMETAL, rgb(0x8f9ab8)][age];
         let a = (walk * 0.1).sin() * 8.0;
         for (x, d) in [(-15.0, a), (15.0, -a)] {
             self.cap((x, 30.0), (x + d, 8.0), 10.0, mix(plate, INK, 0.25));
@@ -704,28 +729,605 @@ impl Fig {
     }
 
     pub fn unit(mut self, kind: Kind, age: usize, cloth: Color, walk: f32, swing: f32) -> Fig {
+        // The Bronze Age, the Civil War and space dress everyone alike. The other ages have older pictures of their own.
+        if let Some(a) = [1, 3, 5].iter().position(|a| *a == age).filter(|_| KINDS.contains(&kind)) {
+            match kind {
+                Kind::Heavy => self.rider(a, cloth, walk, swing),
+                Kind::Ram => self.later_ram(a, cloth, walk, swing),
+                Kind::Strong => self.giant(a, cloth, walk, swing),
+                _ => self.soldier(kind, a, cloth, walk, swing),
+            }
+            return self;
+        }
+        let old = age / 2;
         match kind {
-            Kind::Melee => self.melee(age, cloth, walk, swing),
-            Kind::Ranged => self.ranged(age, cloth, walk, swing),
-            Kind::Heavy => self.heavy(age, cloth, walk, swing),
-            Kind::Scout => self.scout(age, cloth, walk, swing),
-            Kind::Guard => self.guard(age, cloth, walk, swing),
-            Kind::Healer => self.healer(age, cloth, walk, swing),
-            Kind::Bomber => self.bomber(age, cloth, walk, swing),
-            Kind::Strong => self.strong(age, cloth, walk, swing),
-            Kind::Ram => self.ram(age, cloth, walk, swing),
+            Kind::Melee => self.melee(old, cloth, walk, swing),
+            Kind::Ranged => self.ranged(old, cloth, walk, swing),
+            Kind::Heavy => self.heavy(old, cloth, walk, swing),
+            Kind::Scout => self.scout(old, cloth, walk, swing),
+            Kind::Guard => self.guard(old, cloth, walk, swing),
+            Kind::Healer => self.healer(old, cloth, walk, swing),
+            Kind::Bomber => self.bomber(old, cloth, walk, swing),
+            Kind::Strong => self.strong(old, cloth, walk, swing),
+            Kind::Ram => self.ram(old, cloth, walk, swing),
             Kind::Runner => self.raider(age, cloth, walk, swing),
             Kind::Brute => self.brute(age, cloth, walk, swing),
-            Kind::Shaman => self.shaman(cloth, walk, swing),
+            Kind::Shaman => self.shaman(age, cloth, walk, swing),
             Kind::Balloon => self.balloon(age, cloth, walk, swing),
             Kind::Boss => self.boss(age, cloth, walk, swing),
         }
         self
     }
 
+    // ---- The Bronze Age, the Civil War and space: `a` is 0, 1 or 2 ----
+
+    /// Legs, body, head and hat. Returns the colour of the sleeves.
+    fn dressed(&mut self, a: usize, cloth: Color, walk: f32, lean: f32) -> Color {
+        let coat = mix(cloth, DARK, 0.45);
+        match a {
+            0 => {
+                self.legs(walk, SKIN);
+                self.poly(&[(-9.0, 12.0), (9.0, 12.0), (7.0 + lean, 24.0), (-7.0 + lean, 24.0)], cloth);
+                self.cap((lean * 0.6, 23.0), (lean, 29.0), 8.5, BRONZE);
+                self.face(2.0 + lean, 43.0, SKIN);
+                self.eye(7.5 + lean, 42.5);
+                let x = lean;
+                self.poly(&[(x - 9.0, 36.0), (x - 9.0, 48.0), (x, 54.0), (x + 9.0, 50.0), (x + 11.0, 45.5), (x - 1.0, 45.5), (x - 3.0, 37.0)], BRONZE);
+                // A crest from front to back
+                self.cap((x + 6.0, 56.0), (x - 6.0, 57.0), 2.8, cloth);
+                self.cap((x - 6.0, 57.0), (x - 12.0, 47.0), 2.8, cloth);
+                SKIN
+            }
+            1 => {
+                self.legs(walk, rgb(0x7f8ea6));
+                self.poly(&[(-9.0, 11.0), (9.0, 11.0), (7.0 + lean, 24.0), (-7.0 + lean, 24.0)], coat);
+                self.cap((lean * 0.6, 22.0), (lean, 29.0), 8.5, coat);
+                self.cap((-6.0 + lean, 32.0), (7.0, 19.0), 1.5, CREAM);
+                self.dot(7.0, 19.0, 1.9, GOLD);
+                self.face(2.0 + lean, 43.0, SKIN);
+                self.eye(7.5 + lean, 42.0);
+                // A kepi, tipped forward
+                let x = lean;
+                self.poly(&[(x - 8.0, 47.0), (x + 10.0, 47.0), (x + 10.0, 55.0), (x - 5.0, 58.0)], coat);
+                self.cap((x - 8.0, 48.0), (x + 10.0, 48.0), 1.3, GOLD);
+                self.cap((x + 9.0, 46.5), (x + 15.0, 45.0), 1.6, INK);
+                coat
+            }
+            _ => {
+                self.legs(walk, SUIT);
+                self.cap((-9.0 + lean, 20.0), (-9.0 + lean, 31.0), 4.5, GUNMETAL);
+                self.cap((lean * 0.6, 20.0), (lean, 29.0), 9.0, SUIT);
+                self.cap((-5.0 + lean, 22.0), (6.0 + lean, 22.0), 2.0, cloth);
+                self.dot(1.0 + lean, 44.0, 12.0, SUIT);
+                self.cap((3.0 + lean, 43.5), (8.0 + lean, 43.5), 6.0, DARK);
+                self.cap((4.0 + lean, 46.5), (8.0 + lean, 46.5), 1.3, glow(cloth));
+                self.cap((-4.0 + lean, 56.0), (-6.0 + lean, 63.0), 1.0, STEEL);
+                self.dot(-6.0 + lean, 64.0, 2.0, cloth);
+                SUIT
+            }
+        }
+    }
+    fn plus(&mut self, x: f32, y: f32, k: f32) {
+        let green = rgb(0x3fbf74);
+        self.cap((x - 4.0 * k, y), (x + 4.0 * k, y), 1.7 * k, green);
+        self.cap((x, y - 4.0 * k), (x, y + 4.0 * k), 1.7 * k, green);
+    }
+    fn flash(&mut self, x: f32, y: f32, c: Color) {
+        self.poly(&[(x, y), (x + 6.0, y + 6.0), (x + 14.0, y), (x + 6.0, y - 6.0)], c);
+    }
+
+    /// Everyone who walks on their own two feet and is of normal size.
+    fn soldier(&mut self, kind: Kind, a: usize, cloth: Color, walk: f32, swing: f32) {
+        let hit = Fig::thrust(swing);
+        let light = glow(cloth);
+        if kind == Kind::Scout && a == 2 {
+            // Jets under the pack
+            self.poly(&[(-13.0, 18.0), (-5.0, 18.0), (-13.0, 4.0)], GOLD);
+        }
+        let lean = if kind == Kind::Scout { 5.0 } else { 0.0 };
+        let sleeve = self.dressed(a, cloth, walk, lean);
+        let kick = -5.0 * swing;
+        match (kind, a) {
+            (Kind::Scout, 0) => {
+                let x = 12.0 + hit * 10.0;
+                self.cap((x - 16.0, 24.0), (x + 14.0, 29.0), 1.5, WOOD);
+                self.poly(&[(x + 13.0, 32.5), (x + 23.0, 31.0), (x + 14.0, 26.0)], BRONZE);
+                self.cap((5.0, 28.0), (x, 26.5), 3.0, sleeve);
+            }
+            (Kind::Scout, 1) => {
+                // A satchel and a sabre
+                self.poly(&[(-12.0, 12.0), (-1.0, 12.0), (-1.0, 22.0), (-12.0, 22.0)], WOOD);
+                let x = 14.0 + hit * 9.0;
+                self.cap((x, 25.0), (x + 9.0, 32.0), 1.7, rgb(0xe4eaec));
+                self.cap((x + 9.0, 32.0), (x + 14.0, 41.0), 1.5, rgb(0xe4eaec));
+                self.dot(x, 25.0, 2.8, GOLD);
+                self.cap((5.0, 28.0), (x, 25.0), 3.0, sleeve);
+            }
+            (Kind::Scout, _) => {
+                let x = 14.0 + hit * 9.0;
+                for y in [22.0, 29.0] {
+                    self.cap((x, y), (x + 13.0, y + 2.0), 1.8, light);
+                }
+                self.cap((5.0, 28.0), (x, 26.0), 3.2, sleeve);
+            }
+            (Kind::Guard, 0) => {
+                let x = 11.0 + hit * 5.0;
+                self.cap((-8.0 + hit * 8.0, 26.0), (30.0 + hit * 8.0, 36.0), 1.6, WOOD);
+                self.poly(&[(29.0 + hit * 8.0, 40.0), (40.0 + hit * 8.0, 39.0), (31.0 + hit * 8.0, 32.0)], BRONZE);
+                self.dot(x, 23.0, 14.0, BRONZE);
+                self.dot(x, 23.0, 9.5, cloth);
+                self.dot(x, 23.0, 3.5, GOLD);
+            }
+            (Kind::Guard, 1) => {
+                // A wall of planks with a spade behind it
+                let x = 13.0 + hit * 5.0;
+                self.cap((-6.0, 20.0), (-10.0, 46.0), 1.7, WOOD);
+                self.poly(&[(-15.0, 45.0), (-5.0, 47.0), (-8.0, 57.0), (-14.0, 55.0)], STEEL);
+                for i in 0..3 {
+                    let y = 11.0 + i as f32 * 11.0;
+                    self.cap((x - 7.0, y), (x + 8.0, y), 5.0, mix(WOOD, INK, 0.08 * i as f32));
+                }
+                self.cap((x - 3.0, 9.0), (x - 3.0, 37.0), 1.8, GUNMETAL);
+            }
+            (Kind::Guard, _) => {
+                let x = 17.0 + hit * 6.0;
+                self.cap((3.0, 27.0), (x - 3.0, 27.0), 3.2, GUNMETAL);
+                self.poly(&[(x - 4.0, 4.0), (x + 4.0, 10.0), (x + 8.0, 28.0), (x + 4.0, 46.0), (x - 4.0, 53.0), (x, 28.0)], light);
+                self.cap((x - 1.0, 23.0), (x - 1.0, 32.0), 2.5, GUNMETAL);
+            }
+            (Kind::Ranged, 0) => {
+                let x = if swing > 0.4 { 24.0 } else { 0.0 };
+                if swing <= 0.4 {
+                    self.cap((-18.0, 41.0), (24.0, 47.0), 1.5, WOOD);
+                    self.poly(&[(23.0, 50.5), (33.0, 48.5), (24.0, 44.0)], BRONZE);
+                }
+                self.cap((1.0, 28.0), (-3.0 + x * 0.7, 43.0 - x * 0.5), 3.3, sleeve);
+            }
+            (Kind::Ranged, 1) => {
+                self.cap((-6.0 + kick, 29.0), (6.0 + kick, 33.0), 3.0, WOOD);
+                self.cap((6.0 + kick, 33.0), (24.0 + kick, 35.0), 2.2, WOOD);
+                self.cap((10.0 + kick, 35.5), (36.0 + kick, 37.5), 1.4, STEEL);
+                self.cap((1.0, 27.0), (12.0 + kick, 32.0), 3.2, sleeve);
+                if swing > 0.7 {
+                    self.flash(37.0 + kick, 37.5, CREAM);
+                }
+            }
+            (Kind::Ranged, _) => {
+                self.cap((-5.0 + kick, 30.0), (18.0 + kick, 32.0), 3.8, GUNMETAL);
+                self.cap((18.0 + kick, 32.0), (30.0 + kick, 33.0), 2.0, light);
+                self.cap((3.0 + kick, 36.0), (10.0 + kick, 36.5), 1.8, cloth);
+                self.cap((1.0, 27.0), (10.0 + kick, 29.0), 3.2, sleeve);
+                if swing > 0.7 {
+                    self.flash(32.0 + kick, 33.0, light);
+                }
+            }
+            (Kind::Healer, 0) => {
+                self.poly(&[(-10.0, 9.0), (10.0, 9.0), (6.0, 32.0), (-6.0, 32.0)], CREAM);
+                self.cap((-6.0, 31.0), (7.0, 14.0), 1.9, cloth);
+                let up = 7.0 * swing;
+                self.cap((3.0, 27.0), (14.0, 26.0 + up), 3.0, SKIN);
+                self.poly(&[(7.0, 34.0 + up), (25.0, 34.0 + up), (20.0, 26.0 + up), (12.0, 26.0 + up)], GOLD);
+                self.plus(16.0, 41.0 + up, 1.0);
+            }
+            (Kind::Healer, 1) => {
+                self.poly(&[(-10.0, 8.0), (10.0, 8.0), (5.0, 30.0), (-5.0, 30.0)], CREAM);
+                let up = 6.0 * swing;
+                self.poly(&[(6.0, 10.0 + up), (24.0, 10.0 + up), (24.0, 23.0 + up), (6.0, 23.0 + up)], WOOD);
+                self.dot(15.0, 16.5 + up, 6.0, CREAM);
+                self.plus(15.0, 16.5 + up, 0.85);
+                self.cap((2.0, 28.0), (14.0, 24.0 + up), 3.1, sleeve);
+            }
+            (Kind::Healer, _) => {
+                let up = 5.0 * swing;
+                self.cap((2.0, 28.0), (14.0, 28.0 + up), 3.1, sleeve);
+                // A little helper floats above the hand.
+                self.dot(20.0, 43.0 + up, 8.0, SUIT);
+                self.cap((10.0, 51.0 + up), (30.0, 51.0 + up), 1.3, STEEL);
+                self.plus(20.0, 43.0 + up, 0.95);
+            }
+            (Kind::Bomber, 2) => {
+                self.cap((-10.0 + kick, 31.0), (20.0 + kick, 34.0), 5.6, GUNMETAL);
+                self.dot(6.0 + kick, 33.0, 4.6, light);
+                self.cap((21.0 + kick, 34.0), (25.0 + kick, 34.5), 7.0, cloth);
+                self.cap((1.0, 26.0), (9.0 + kick, 28.0), 3.3, sleeve);
+                if swing > 0.6 {
+                    self.flash(29.0 + kick, 34.5, light);
+                }
+            }
+            (Kind::Bomber, _) => {
+                let t = 2.3 - 1.9 * hit;
+                let hand = (3.0 + 15.0 * t.cos(), 29.0 + 15.0 * t.sin());
+                if swing < 0.5 {
+                    let (x, y) = (hand.0, hand.1 + 7.0);
+                    if a == 0 {
+                        self.cap((x, y - 3.0), (x, y + 2.0), 6.5, BRONZE);
+                        self.cap((x - 4.0, y + 8.0), (x + 4.0, y + 8.0), 2.0, WOOD);
+                    } else {
+                        self.dot(x, y, 7.0, INK);
+                        self.cap((x, y + 7.0), (x + 2.0, y + 9.0), 1.6, BONE);
+                    }
+                    self.poly(&[(x - 3.0, y + 10.0), (x + 5.0, y + 10.0), (x + 2.0, y + 21.0)], rgb(0xf0902c));
+                }
+                self.cap((1.0, 28.0), hand, 3.3, sleeve);
+            }
+            (_, 0) => {
+                // Hoplite: a short sword and a round shield
+                let t = 1.2 - 1.6 * hit;
+                let hand = (4.0 + 13.0 * t.cos(), 28.0 + 13.0 * t.sin());
+                self.cap(hand, (hand.0 + 19.0 * t.cos(), hand.1 + 19.0 * t.sin()), 2.4, BRONZE);
+                self.cap((2.0, 28.0), hand, 3.4, sleeve);
+                self.dot(7.0, 21.0, 9.5, cloth);
+                self.dot(7.0, 21.0, 4.0, BRONZE);
+            }
+            (_, 1) => {
+                // A musket used as a spear
+                let x = hit * 12.0;
+                self.cap((-10.0 + x, 23.0), (2.0 + x, 26.0), 3.0, WOOD);
+                self.cap((2.0 + x, 26.0), (22.0 + x, 30.0), 1.9, WOOD);
+                self.cap((22.0 + x, 31.0), (36.0 + x, 34.0), 1.3, rgb(0xe4eaec));
+                self.cap((1.0, 28.0), (10.0 + x, 27.0), 3.3, sleeve);
+            }
+            _ => {
+                let t = 1.5 - 2.0 * hit;
+                let hand = (4.0 + 13.0 * t.cos(), 28.0 + 13.0 * t.sin());
+                self.cap(hand, (hand.0 + 4.0 * t.cos(), hand.1 + 4.0 * t.sin()), 3.0, GUNMETAL);
+                self.cap((hand.0 + 6.0 * t.cos(), hand.1 + 6.0 * t.sin()), (hand.0 + 27.0 * t.cos(), hand.1 + 27.0 * t.sin()), 2.5, light);
+                self.cap((2.0, 28.0), hand, 3.5, sleeve);
+            }
+        }
+    }
+
+    fn horse(&mut self, x: f32, walk: f32, coat: Color) {
+        let g = (walk * 0.13).sin() * 9.0;
+        for (dx, d) in [(-18.0, g), (-12.0, -g), (12.0, -g), (18.0, g)] {
+            self.cap((x + dx, 24.0), (x + dx + d, 4.0), 3.8, mix(coat, INK, 0.15));
+        }
+        self.cap((x - 27.0, 38.0), (x - 36.0, 20.0), 3.0, INK);
+        self.cap((x - 15.0, 34.0), (x + 14.0, 35.0), 13.0, coat);
+        self.cap((x + 18.0, 40.0), (x + 29.0, 60.0), 7.0, coat);
+        self.cap((x + 29.0, 62.0), (x + 41.0, 55.0), 5.2, coat);
+        self.cap((x + 17.0, 50.0), (x + 24.0, 68.0), 2.8, INK);
+        self.eye(x + 33.0, 62.0);
+    }
+    /// Chariot, horseman and hover tank.
+    fn rider(&mut self, a: usize, cloth: Color, walk: f32, swing: f32) {
+        let push = Fig::thrust(swing);
+        match a {
+            0 => {
+                self.horse(14.0, walk, rgb(0x8a5a34));
+                // The driver stands behind, on two wheels.
+                self.cap((-26.0, 28.0), (-26.0, 50.0), 7.5, cloth);
+                self.face(-24.0, 64.0, SKIN);
+                self.eye(-19.0, 64.0);
+                self.poly(&[(-34.0, 62.0), (-34.0, 70.0), (-25.0, 75.0), (-15.0, 70.0), (-14.0, 67.0), (-26.0, 67.0)], BRONZE);
+                self.cap((-19.0, 77.0), (-34.0, 75.0), 2.8, cloth);
+                let x = push * 16.0;
+                self.cap((-36.0 + x, 58.0), (18.0 + x, 50.0), 1.7, WOOD);
+                self.poly(&[(18.0 + x, 54.0), (30.0 + x, 48.0), (17.0 + x, 46.0)], BRONZE);
+                self.cap((-24.0, 48.0), (-8.0 + x * 0.6, 54.0), 3.2, SKIN);
+                self.poly(&[(-42.0, 14.0), (-8.0, 14.0), (-4.0, 40.0), (-14.0, 38.0), (-24.0, 28.0), (-42.0, 28.0)], BRONZE);
+                self.cap((-8.0, 24.0), (8.0, 30.0), 1.8, WOOD);
+                self.dot(-24.0, 12.0, 12.0, WOOD);
+                self.dot(-24.0, 12.0, 8.0, mix(WOOD, WHITE, 0.3));
+                let t = walk * 0.1;
+                for q in [0.0, 1.57] {
+                    let (c, s) = ((t + q).cos() * 9.0, (t + q).sin() * 9.0);
+                    self.cap((-24.0 - c, 12.0 - s), (-24.0 + c, 12.0 + s), 1.1, INK);
+                }
+            }
+            1 => {
+                let coat = mix(cloth, DARK, 0.45);
+                self.horse(0.0, walk, rgb(0x6b452c));
+                self.poly(&[(-16.0, 46.0), (10.0, 47.0), (12.0, 30.0), (-18.0, 30.0)], cloth);
+                self.cap((-3.0, 44.0), (4.0, 24.0), 4.0, rgb(0x7f8ea6));
+                self.cap((4.0, 24.0), (6.0, 19.0), 3.6, INK);
+                self.cap((-4.0, 49.0), (-3.0, 62.0), 8.0, coat);
+                self.cap((-9.0, 66.0), (4.0, 52.0), 1.5, CREAM);
+                self.face(-1.0, 77.0, SKIN);
+                self.eye(4.5, 76.5);
+                self.cap((3.0, 71.5), (8.0, 72.0), 1.8, HAIR);
+                self.cap((-11.0, 83.0), (12.0, 82.0), 1.8, INK);
+                self.poly(&[(-8.0, 83.0), (7.0, 83.0), (5.0, 92.0), (-6.0, 92.0)], coat);
+                let t = 1.5 - 1.7 * push;
+                let hand = (2.0 + 15.0 * t.cos(), 60.0 + 15.0 * t.sin());
+                self.cap(hand, (hand.0 + 27.0 * t.cos(), hand.1 + 27.0 * t.sin()), 2.0, rgb(0xe4eaec));
+                self.dot(hand.0, hand.1, 3.4, GOLD);
+                self.cap((-2.0, 62.0), hand, 3.6, coat);
+            }
+            _ => {
+                let (light, k) = (glow(cloth), -8.0 * swing);
+                let y = 4.0 + (walk * 0.08).sin() * 2.0;
+                self.cap((-26.0, y + 2.0), (26.0, y + 2.0), 3.5, light);
+                self.poly(&[(-40.0, y + 16.0), (-28.0, y + 6.0), (30.0, y + 6.0), (44.0, y + 16.0), (28.0, y + 30.0), (-30.0, y + 30.0)], SUIT);
+                self.cap((-34.0, y + 16.0), (36.0, y + 16.0), 2.6, cloth);
+                self.cap((6.0 + k, y + 42.0), (50.0 + k, y + 44.0), 4.0, GUNMETAL);
+                self.cap((26.0 + k, y + 43.0), (52.0 + k, y + 44.2), 1.8, light);
+                self.poly(&[(-20.0, y + 29.0), (18.0, y + 29.0), (10.0, y + 50.0), (-12.0, y + 50.0)], SUIT);
+                self.cap((-6.0, y + 43.0), (6.0, y + 43.0), 4.5, DARK);
+                if swing > 0.8 {
+                    self.flash(56.0 + k, y + 44.0, light);
+                }
+            }
+        }
+    }
+    /// Gladiator, sergeant and titan.
+    fn giant(&mut self, a: usize, cloth: Color, walk: f32, swing: f32) {
+        let hit = Fig::thrust(swing);
+        let g = (walk * 0.13).sin() * 7.0;
+        if a == 2 {
+            let light = glow(cloth);
+            for (x, d) in [(-10.0, g), (10.0, -g)] {
+                self.cap((x, 30.0), (x + d, 7.0), 6.5, SUIT);
+                self.cap((x - 3.0 + d, 4.0), (x + 7.0 + d, 4.0), 4.0, GUNMETAL);
+            }
+            self.poly(&[(-15.0, 28.0), (15.0, 28.0), (24.0, 62.0), (-24.0, 62.0)], SUIT);
+            self.cap((-13.0, 31.0), (13.0, 31.0), 3.0, cloth);
+            self.dot(3.0, 48.0, 7.0, light);
+            self.dot(-23.0, 58.0, 8.5, cloth);
+            self.cap((-1.0, 73.0), (5.0, 73.0), 9.5, SUIT);
+            self.cap((4.0, 73.0), (11.0, 73.0), 3.0, light);
+            let x = 26.0 + hit * 18.0;
+            self.cap((20.0, 57.0), (x, 42.0), 5.5, GUNMETAL);
+            self.dot(20.0, 58.0, 8.5, cloth);
+            self.dot(x + 3.0, 41.0, 10.0, light);
+            return;
+        }
+        let coat = mix(cloth, DARK, 0.45);
+        let (skin, trousers) = if a == 0 { (SKIN, SKIN) } else { (coat, rgb(0x7f8ea6)) };
+        for (x, d) in [(-7.0, g), (7.0, -g)] {
+            self.cap((x, 20.0), (x + d, 5.0), 5.5, trousers);
+            self.cap((x + d, 5.0), (x + d * 0.7, 10.0), 5.6, if a == 0 { BRONZE } else { INK });
+        }
+        self.cap((-3.0, 32.0), (3.0, 44.0), 16.0, skin);
+        if a == 0 {
+            self.cap((-11.0, 22.0), (11.0, 22.0), 6.0, cloth);
+            self.cap((-12.0, 27.0), (13.0, 27.0), 2.8, GOLD);
+            self.cap((-16.0, 45.0), (-13.0, 50.0), 7.5, BRONZE);
+        } else {
+            self.cap((-12.0, 25.0), (12.0, 25.0), 2.8, INK);
+            self.dot(3.0, 25.0, 3.4, GOLD);
+            self.cap((-14.0, 54.0), (12.0, 32.0), 2.4, CREAM);
+            for y in [36.0, 43.0, 50.0] {
+                self.dot(10.0, y, 1.6, GOLD);
+            }
+        }
+        self.face(5.0, 66.0, SKIN);
+        self.eye(10.0, 66.5);
+        if a == 0 {
+            // A wide brimmed helmet with a grille and a fin
+            self.poly(&[(-7.0, 66.0), (-5.0, 77.0), (5.0, 81.0), (14.0, 77.0), (16.0, 69.0)], BRONZE);
+            self.cap((-10.0, 69.0), (20.0, 69.0), 1.8, BRONZE);
+            self.cap((-5.0, 82.0), (12.0, 83.0), 3.0, cloth);
+        } else {
+            self.poly(&[(-6.0, 70.0), (15.0, 70.0), (14.0, 79.0), (-3.0, 82.0)], coat);
+            self.cap((-6.0, 71.0), (15.0, 71.0), 1.4, GOLD);
+            self.cap((14.0, 69.5), (20.0, 68.0), 1.8, INK);
+            self.cap((6.0, 60.5), (14.0, 60.5), 2.6, rgb(0xd8d2c4));
+            self.cap((6.0, 60.0), (5.0, 68.0), 2.0, rgb(0xd8d2c4));
+        }
+        let ang = 1.7 - 2.1 * hit;
+        let (c, s) = (ang.cos(), ang.sin());
+        let hand = (13.0 + 11.0 * c, 42.0 + 11.0 * s);
+        let tip = |d: f32, side: f32| (hand.0 + d * c - side * s, hand.1 + d * s + side * c);
+        self.cap(tip(-10.0, 0.0), tip(30.0, 0.0), 2.6, WOOD);
+        if a == 0 {
+            // A trident
+            self.cap(tip(30.0, -8.0), tip(30.0, 8.0), 2.0, BRONZE);
+            for side in [-8.0, 0.0, 8.0] {
+                self.cap(tip(30.0, side), tip(42.0, side), 1.9, BRONZE);
+            }
+        } else {
+            self.cap(tip(32.0, -9.0), tip(32.0, 9.0), 6.5, GUNMETAL);
+        }
+        self.cap((8.0, 47.0), hand, 5.2, skin);
+    }
+    /// Bronze ram, steam ram and gravity ram.
+    fn later_ram(&mut self, a: usize, cloth: Color, walk: f32, swing: f32) {
+        let p = Fig::thrust(swing) * 14.0;
+        match a {
+            0 => {
+                for x in [-20.0, 8.0] {
+                    let g = (walk * 0.16 + x).sin() * 7.0;
+                    self.cap((x - 3.0, 16.0), (x - 3.0 + g, 3.0), 3.6, SKIN);
+                    self.cap((x + 3.0, 16.0), (x + 3.0 - g, 3.0), 3.6, SKIN);
+                    self.cap((x, 19.0), (x, 30.0), 8.0, BRONZE);
+                    self.face(x + 2.0, 46.0, SKIN);
+                    self.eye(x + 7.0, 45.5);
+                    self.poly(&[(x - 8.0, 44.0), (x - 6.0, 54.0), (x + 2.0, 57.0), (x + 10.0, 52.0), (x + 11.0, 48.0)], BRONZE);
+                    self.cap((x + 6.0, 58.0), (x - 8.0, 56.0), 2.4, cloth);
+                }
+                self.cap((-34.0 + p, 25.0), (30.0 + p, 25.0), 6.5, WOOD);
+                // The head of a ram, horn and all
+                self.cap((30.0 + p, 26.0), (39.0 + p, 22.0), 7.0, BRONZE);
+                self.cap((31.0 + p, 33.0), (24.0 + p, 30.0), 3.0, BONE);
+                self.cap((24.0 + p, 30.0), (26.0 + p, 22.0), 2.6, BONE);
+                for x in [-20.0, 8.0] {
+                    self.cap((x, 31.0), (x + 4.0 + p, 24.0), 3.2, SKIN);
+                }
+            }
+            1 => {
+                self.cap((-22.0, 24.0), (20.0, 24.0), 12.0, DARK);
+                self.cap((18.0, 24.0), (21.0, 24.0), 12.5, GUNMETAL);
+                for x in [-6.0, 8.0] {
+                    self.cap((x, 13.0), (x, 35.0), 1.4, GOLD);
+                }
+                self.cap((12.0, 36.0), (12.0, 50.0), 4.0, GUNMETAL);
+                self.cap((8.0, 52.0), (16.0, 52.0), 3.2, GUNMETAL);
+                let puff = (walk * 0.05).fract();
+                self.dot(8.0 - puff * 12.0, 60.0 + puff * 10.0, 4.0 + puff * 3.0, rgb(0xd8d2c4));
+                self.poly(&[(-36.0, 14.0), (-14.0, 14.0), (-14.0, 48.0), (-36.0, 48.0)], cloth);
+                self.poly(&[(-31.0, 30.0), (-19.0, 30.0), (-19.0, 42.0), (-31.0, 42.0)], CREAM);
+                self.cap((-39.0, 50.0), (-11.0, 50.0), 2.8, INK);
+                self.poly(&[(30.0 + p, 3.0), (46.0 + p, 3.0), (34.0 + p, 24.0), (30.0 + p, 24.0)], RED);
+                for x in [-26.0, -5.0, 14.0] {
+                    self.dot(x, 8.0, 8.0, RED);
+                    let t = walk * 0.12;
+                    self.cap((x - 5.0 * t.cos(), 8.0 - 5.0 * t.sin()), (x + 5.0 * t.cos(), 8.0 + 5.0 * t.sin()), 1.2, INK);
+                }
+            }
+            _ => {
+                let light = glow(cloth);
+                let y = 5.0 + (walk * 0.08).sin() * 2.0;
+                self.cap((-24.0, y), (14.0, y), 3.2, light);
+                self.poly(&[(-36.0, y + 8.0), (22.0, y + 5.0), (28.0, y + 18.0), (16.0, y + 34.0), (-26.0, y + 36.0)], SUIT);
+                self.cap((-28.0, y + 16.0), (20.0, y + 14.0), 2.4, cloth);
+                self.cap((-10.0, y + 36.0), (2.0, y + 36.0), 8.0, DARK);
+                self.cap((-8.0, y + 40.0), (0.0, y + 40.0), 1.4, light);
+                // A ring that pushes walls over
+                let x = 36.0 + p;
+                self.cap((x - 1.0, y + 2.0), (x - 1.0, y + 38.0), 4.2, GUNMETAL);
+                self.cap((x + 5.0, y + 8.0), (x + 5.0, y + 32.0), 2.6, light);
+                if swing > 0.2 {
+                    self.cap((x + 13.0, y + 10.0), (x + 13.0, y + 30.0), 1.6, light);
+                }
+            }
+        }
+    }
+
+    fn later_tower(&mut self, kind: TowerKind, a: usize, cloth: Color, kick: f32) {
+        let light = glow(cloth);
+        let k = -5.0 * kick;
+        // What it stands on
+        match a {
+            0 => self.poly(&[(-17.0, 0.0), (17.0, 0.0), (14.0, 12.0), (-14.0, 12.0)], rgb(0xd9b27c)),
+            1 => {
+                for (x, y) in [(-12.0, 4.0), (0.0, 4.0), (12.0, 4.0)] {
+                    self.cap((x - 4.0, y), (x + 4.0, y), 4.5, rgb(0xc9b07a));
+                }
+            }
+            _ => {
+                self.cap((-15.0, 4.0), (15.0, 4.0), 4.0, GUNMETAL);
+                self.cap((-11.0, 9.0), (11.0, 9.0), 2.0, light);
+            }
+        }
+        match (kind, a) {
+            (TowerKind::Spear, 0) => {
+                for x in [-10.0, 10.0] {
+                    self.cap((x, 12.0), (x, 30.0), 3.2, rgb(0xeed6ab));
+                }
+                self.poly(&[(-15.0, 29.0), (15.0, 29.0), (15.0, 35.0), (-15.0, 35.0)], rgb(0xd9b27c));
+                self.cap((0.0, 38.0), (0.0, 46.0), 6.5, cloth);
+                self.dot(1.0, 57.0, 7.5, SKIN);
+                self.cap((5.0, 56.0), (5.0, 58.0), 1.2, INK);
+                self.cap((-6.0, 62.0), (7.0, 62.0), 3.4, BRONZE);
+                let x = kick * 14.0;
+                self.cap((-14.0 + x, 52.0), (20.0 + x, 48.0), 1.5, WOOD);
+                self.cap((20.0 + x, 48.0), (25.0 + x, 47.4), 2.2, BRONZE);
+            }
+            (TowerKind::Spear, 1) => {
+                self.cap((-4.0, 9.0), (0.0, 24.0), 2.6, WOOD);
+                self.dot(-3.0, 13.0, 9.0, WOOD);
+                self.dot(-3.0, 13.0, 3.0, cloth);
+                for y in [25.0, 29.0, 33.0] {
+                    self.cap((2.0 + k, y), (29.0 + k, y + 1.0), 1.6, BRONZE);
+                }
+                self.cap((-8.0 + k, 29.0), (4.0 + k, 29.0), 6.5, BRONZE);
+                self.cap((-14.0 + k, 29.0), (-17.0 + k, 36.0), 1.6, INK);
+                if kick > 0.5 {
+                    self.flash(31.0, 30.0, GOLD);
+                }
+            }
+            (TowerKind::Spear, _) => {
+                self.cap((0.0, 11.0), (0.0, 26.0), 4.5, SUIT);
+                self.cap((-8.0 + k, 36.0), (8.0 + k, 36.0), 8.5, SUIT);
+                self.dot(-5.0 + k, 37.0, 4.0, cloth);
+                self.cap((14.0 + k, 36.0), (31.0 + k, 36.0), 2.6, light);
+                if kick > 0.5 {
+                    self.flash(33.0, 36.0, light);
+                }
+            }
+            (TowerKind::Boulder, 0) => {
+                self.cap((-14.0, 14.0), (12.0, 14.0), 3.0, WOOD);
+                self.cap((-6.0, 14.0), (0.0, 32.0), 2.6, WOOD);
+                self.cap((8.0, 14.0), (0.0, 32.0), 2.6, WOOD);
+                let t = 2.7 - 1.7 * kick;
+                let end = (26.0 * t.cos(), 28.0 + 26.0 * t.sin());
+                self.cap((-end.0 * 0.4, 28.0 - 10.0 * t.sin()), end, 2.4, WOOD);
+                self.dot(end.0, end.1 + 3.0, 7.0, STONE);
+                self.dot(0.0, 31.0, 4.0, BRONZE);
+            }
+            (TowerKind::Boulder, 1) => {
+                self.cap((-22.0, 9.0), (-4.0, 16.0), 3.0, WOOD);
+                self.cap((-10.0 + k, 18.0), (22.0 + k, 33.0), 6.5, GUNMETAL);
+                self.cap((-12.0 + k, 17.0), (-4.0 + k, 21.0), 8.5, DARK);
+                self.dot(-2.0, 12.0, 11.0, WOOD);
+                self.dot(-2.0, 12.0, 4.0, cloth);
+                if kick > 0.6 {
+                    self.flash(28.0, 36.0, CREAM);
+                }
+            }
+            (TowerKind::Boulder, _) => {
+                self.cap((-6.0, 14.0), (6.0, 14.0), 7.0, SUIT);
+                self.cap((-8.0 + k, 20.0), (14.0 + k, 42.0), 8.0, SUIT);
+                self.cap((-1.0 + k, 27.0), (7.0 + k, 35.0), 4.5, light);
+                self.cap((17.0 + k, 45.0), (18.0 + k, 46.0), 9.5, cloth);
+                self.dot(19.0 + k, 47.0, 4.5 + 3.0 * kick, light);
+            }
+            (TowerKind::Tar, 0) => {
+                for (x, c) in [(-9.0, BRONZE), (9.0, rgb(0xb5603a))] {
+                    self.cap((x, 18.0), (x, 28.0), 8.0, c);
+                    self.cap((x - 6.0, 23.0), (x + 6.0, 23.0), 1.8, cloth);
+                    self.cap((x - 4.0, 38.0), (x + 4.0, 38.0), 2.6, rgb(0x3b2a35));
+                }
+                self.dot(-9.0, 42.0 + kick * 10.0, 3.0, rgb(0x3b2a35));
+            }
+            (TowerKind::Tar, 1) => {
+                self.cap((-8.0, 18.0), (-8.0, 32.0), 9.5, BRONZE);
+                self.cap((-16.0, 24.0), (0.0, 24.0), 1.8, INK);
+                self.dot(-8.0, 33.0, 4.0, CREAM);
+                self.cap((2.0, 28.0), (20.0, 32.0), 3.2, GUNMETAL);
+                for i in 0..3 {
+                    let d = i as f32;
+                    self.dot(25.0 + d * (6.0 + kick * 4.0), 33.0 + d * 2.0, 3.0 + d * 1.4, rgb(0xe8eef0));
+                }
+            }
+            (TowerKind::Tar, _) => {
+                self.cap((-4.0, 14.0), (-4.0, 30.0), 8.5, SUIT);
+                self.cap((-9.0, 22.0), (1.0, 22.0), 2.2, cloth);
+                self.poly(&[(0.0, 30.0), (22.0, 24.0), (22.0, 46.0), (0.0, 40.0)], GUNMETAL);
+                self.cap((22.0, 26.0), (22.0, 44.0), 3.0, rgb(0xbfeaff));
+                for (x, y) in [(31.0, 40.0), (33.0, 28.0), (38.0, 35.0)] {
+                    self.dot(x + kick * 6.0, y, 2.6, WHITE);
+                }
+            }
+            (TowerKind::Storm, _) => {
+                let spark = rgb(0x8fe3ff);
+                let pole = [BRONZE, WOOD, SUIT][a];
+                self.cap((0.0, 11.0), (0.0, 50.0), 3.4, pole);
+                match a {
+                    0 => self.poly(&[(-11.0, 40.0), (11.0, 40.0), (0.0, 26.0)], cloth),
+                    1 => {
+                        for y in [36.0, 45.0] {
+                            self.cap((-14.0, y), (14.0, y), 2.0, WOOD);
+                            for x in [-12.0, 12.0] {
+                                self.dot(x, y + 4.0, 2.8, rgb(0xa9d3e2));
+                            }
+                        }
+                    }
+                    _ => {
+                        for (y, w) in [(22.0, 13.0), (32.0, 10.0), (42.0, 7.0)] {
+                            self.cap((-w, y), (w, y), 2.0, light);
+                        }
+                    }
+                }
+                self.dot(0.0, 56.0, 7.5 + kick * 2.0, mix(spark, WHITE, kick));
+                if kick > 0.2 {
+                    for (x, y) in [(-15.0, 64.0), (15.0, 62.0), (-12.0, 48.0), (13.0, 47.0)] {
+                        self.cap((x * 0.55, 56.0 + (y - 56.0) * 0.55), (x, y), 1.1, spark);
+                    }
+                }
+            }
+        }
+    }
+
     /// `kick` is 1 just after firing.
     pub fn tower(mut self, kind: TowerKind, level: usize, cloth: Color, kick: f32) -> Fig {
         let wall = rgb(0xa9a39a);
+        if level % 2 == 1 {
+            self.later_tower(kind, level / 2, cloth, kick);
+            return self;
+        }
+        let level = level / 2;
         match (kind, level) {
             (TowerKind::Spear, 0) => {
                 self.poly(&[(-15.0, 0.0), (15.0, 0.0), (11.0, 26.0), (-11.0, 26.0)], WOOD);
@@ -899,6 +1501,7 @@ pub fn coin(x: f32, y: f32, r: f32) {
 
 pub fn symbol(sym: Sym, x: f32, y: f32, s: f32, age: usize) {
     let mut f = Fig::new(x, y, 1.0, s);
+    let later = age != 0 && age != 2;
     match sym {
         Sym::Coin => return coin(x, y, 32.0 * s),
         Sym::Club if age == 0 => {
@@ -908,10 +1511,10 @@ pub fn symbol(sym: Sym, x: f32, y: f32, s: f32, age: usize) {
                 f.dot(a, b, 3.0, BONE);
             }
         }
-        // The modern reels show the troops themselves.
-        Sym::Club if age == 2 => f = Fig::new(x - 6.0 * s, y + 38.0 * s, 1.0, s * 1.35).unit(Kind::Melee, 2, team(Side::Player), 0.0, 0.0),
-        Sym::Bow if age == 2 => f = Fig::new(x - 12.0 * s, y + 38.0 * s, 1.0, s * 1.35).unit(Kind::Ranged, 2, team(Side::Player), 0.0, 0.0),
-        Sym::Beast if age == 2 => f = Fig::new(x - 5.0 * s, y + 26.0 * s, 1.0, s * 0.88).unit(Kind::Heavy, 2, team(Side::Player), 0.0, 0.0),
+        // From the Civil War on, and in the Bronze Age, the reels show the troops themselves.
+        Sym::Club if later => f = Fig::new(x - 6.0 * s, y + 38.0 * s, 1.0, s * 1.35).unit(Kind::Melee, age, team(Side::Player), 0.0, 0.0),
+        Sym::Bow if later => f = Fig::new(x - 12.0 * s, y + 38.0 * s, 1.0, s * 1.35).unit(Kind::Ranged, age, team(Side::Player), 0.0, 0.0),
+        Sym::Beast if later => f = Fig::new(x - 5.0 * s, y + 26.0 * s, 1.0, s * 0.88).unit(Kind::Heavy, age, team(Side::Player), 0.0, 0.0),
         Sym::Club => {
             f.cap((-16.0, -17.0), (24.0, 26.0), 5.0, rgb(0xe4eaec));
             f.cap((-26.0, -28.0), (-16.0, -17.0), 4.0, WOOD);
@@ -1024,21 +1627,18 @@ pub fn card(x: f32, y: f32, kind: u8, face_up: bool) -> Color {
 
 /// The battlefield seen from above. `era` slides from 0 (savanna) over 1 (meadow) to 2 (cool modern fields).
 pub fn field(l: f32, r: f32, top: f32, bottom: f32, era: f32, t: f32) {
-    let m = |a: u32, b: u32, c: u32| {
-        if era < 1.0 { mix(rgb(a), rgb(b), era) } else { mix(rgb(b), rgb(c), (era - 1.0).min(1.0)) }
-    };
     let (land, tuft, edge, road, rut) = (
-        m(0xe2a356, 0x86b552, 0x7fa38c),
-        m(0xcb8743, 0x6b9c40, 0x66897a),
-        m(0x9c5a2e, 0x8a6a3c, 0x4d4a55),
-        m(0xf6d596, 0xdcbf86, 0x9b98a0),
-        m(0xe8bf78, 0xc9a86c, 0x8b8892),
+        aged(era, [0xe2a356, 0xd2b268, 0x86b552, 0xa9ae58, 0x7fa38c, 0x8579a8]),
+        aged(era, [0xcb8743, 0xb09247, 0x6b9c40, 0x86903f, 0x66897a, 0x6c6192]),
+        aged(era, [0x9c5a2e, 0x94643a, 0x8a6a3c, 0x7a5a38, 0x4d4a55, 0x3f3a5c]),
+        aged(era, [0xf6d596, 0xeedcae, 0xdcbf86, 0xcfa873, 0x9b98a0, 0xc3c6e0]),
+        aged(era, [0xe8bf78, 0xdcc48e, 0xc9a86c, 0xb88f5c, 0x8b8892, 0xa9add0]),
     );
     draw_rectangle(l, top, r - l, bottom - top, land);
     // The enemy's land is scorched a little.
     draw_rectangle(map::MIDDLE, top, r - map::MIDDLE, bottom - top, fade(rgb(0xa8322a), 0.13));
     // Between the two lands nature has never been cleared: darker, greener ground with a ragged edge.
-    let floor = m(0xb59a4a, 0x5f9a48, 0x5f8a74);
+    let floor = aged(era, [0xb59a4a, 0x93a04a, 0x5f9a48, 0x7d9444, 0x5f8a74, 0x4d6a94]);
     for (grow, c) in [(11.0, mix(land, floor, 0.45)), (0.0, floor)] {
         let mut y = top;
         while y < bottom {
@@ -1066,7 +1666,7 @@ pub fn field(l: f32, r: f32, top: f32, bottom: f32, era: f32, t: f32) {
         y += 46.0;
     }
     // The river, with foam drifting down it
-    let water = m(0x3f9fb0, 0x4a9fcf, 0x4f86a0);
+    let water = aged(era, [0x3f9fb0, 0x3fa0b8, 0x4a9fcf, 0x4d93b8, 0x4f86a0, 0x39c2b8]);
     for (half, c) in [(map::RIVER_HALF + 5.0, edge), (map::RIVER_HALF, water), (map::RIVER_HALF * 0.55, mix(water, WHITE, 0.14))] {
         let mut y = top - 8.0;
         while y < bottom {
@@ -1112,7 +1712,7 @@ pub fn rock(x: f32, y: f32, size: f32) {
 }
 pub fn bush(x: f32, y: f32, size: f32, era: f32) {
     let k = size / 12.0;
-    let green = if era < 0.5 { rgb(0x7f8f3c) } else { rgb(0x3f9150) };
+    let green = aged(era, [0x7f8f3c, 0x6f9440, 0x3f9150, 0x5f8f42, 0x3f8a5c, 0x3a9a9c]);
     draw_ellipse(x, y + 2.0 * k, 15.0 * k, 5.0 * k, 0.0, fade(INK, 0.22));
     let mut f = Fig::new(x, y + 4.0 * k, 1.0, k);
     f.dot(-8.0, 6.0, 6.5, mix(green, INK, 0.12));
@@ -1152,7 +1752,19 @@ pub fn tree(x: f32, y: f32, size: f32, era: f32) {
     let k = size / 20.0;
     draw_ellipse(x, y + 4.0 * k, 18.0 * k, 7.0 * k, 0.0, fade(INK, 0.25));
     let mut f = Fig::new(x, y + 5.0 * k, 1.0, k);
-    if era < 0.5 {
+    if era > 4.5 {
+        // Strange trees on a strange world
+        f.cap((0.0, 0.0), (0.0, 24.0), 3.0, rgb(0x7f6fb0));
+        f.dot(0.0, 32.0, 13.0, rgb(0x2fa39a));
+        f.dot(-4.0, 37.0, 4.0, rgb(0x8ff0dc));
+        f.dot(11.0, 16.0, 5.5, rgb(0xc071c9));
+        f.cap((0.0, 10.0), (9.0, 15.0), 1.8, rgb(0x7f6fb0));
+    } else if (0.5..1.5).contains(&era) {
+        // Cypresses
+        f.cap((0.0, 0.0), (0.0, 10.0), 3.0, rgb(0x7a4f33));
+        f.cap((0.0, 14.0), (0.0, 30.0), 8.5, rgb(0x5f8a3f));
+        f.cap((0.0, 30.0), (0.0, 42.0), 4.5, rgb(0x74a04a));
+    } else if era < 0.5 {
         f.cap((0.0, 0.0), (3.0, 26.0), 3.0, rgb(0x7a4327));
         f.cap((-14.0, 30.0), (18.0, 30.0), 7.0, rgb(0x7d8238));
         f.cap((-4.0, 39.0), (10.0, 39.0), 6.0, rgb(0x98973f));
@@ -1192,18 +1804,70 @@ pub fn base(side: Side, age: usize, front: f32, ground: f32, size: f32, hurt: f3
     let mut f = Fig::new(front, ground, d, size);
     let c = team(side);
     let door = rgb(0x3a1a1c);
-    if age == 0 {
-        f.poly(&[(-190.0, 0.0), (0.0, 0.0), (-6.0, 60.0), (-22.0, 104.0), (-60.0, 140.0), (-120.0, 146.0), (-190.0, 130.0)], STONE);
-        f.poly(&[(-190.0, 0.0), (-104.0, 0.0), (-120.0, 80.0), (-190.0, 104.0)], mix(STONE, INK, 0.18));
+    if age == 1 {
+        // A palace of sun dried brick with bronze doors and painted columns
+        let clay = rgb(0xd9a869);
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (-8.0, 96.0), (-1100.0, 96.0)], clay);
+        f.poly(&[(-1100.0, 96.0), (-30.0, 96.0), (-36.0, 134.0), (-1100.0, 134.0)], mix(clay, WHITE, 0.15));
+        f.poly(&[(-1100.0, 134.0), (-94.0, 134.0), (-98.0, 160.0), (-1100.0, 160.0)], clay);
+        for (x, y) in [(-16.0, 96.0), (-46.0, 134.0), (-72.0, 134.0)] {
+            f.poly(&[(x - 11.0, y), (x + 9.0, y), (x - 1.0, y + 15.0)], BRONZE);
+        }
+        f.poly(&[(-84.0, 0.0), (-24.0, 0.0), (-28.0, 60.0), (-80.0, 60.0)], BRONZE);
+        f.cap((-54.0, 0.0), (-54.0, 56.0), 1.4, INK);
+        for y in [16.0, 38.0] {
+            f.dot(-62.0, y, 3.4, GOLD);
+            f.dot(-46.0, y, 3.4, GOLD);
+        }
+        for x in [-92.0, -16.0] {
+            f.cap((x, 0.0), (x, 62.0), 5.0, c);
+            f.cap((x - 5.0, 66.0), (x + 5.0, 66.0), 3.5, GOLD);
+        }
+    } else if age == 3 {
+        // A brick fort with a white porch and gun ports
+        let brick = rgb(0xa8573c);
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (0.0, 118.0), (-1100.0, 118.0)], brick);
+        for (i, y) in [18.0, 36.0, 54.0, 72.0, 90.0].iter().enumerate() {
+            for n in 0..5 {
+                let x = -10.0 - n as f32 * 40.0 - (i % 2) as f32 * 20.0;
+                f.cap((x - 5.0, *y), (x + 5.0, *y), 1.1, mix(brick, INK, 0.2));
+            }
+        }
+        f.poly(&[(-1100.0, 116.0), (4.0, 116.0), (4.0, 128.0), (-1100.0, 128.0)], CREAM);
+        f.poly(&[(-186.0, 128.0), (-104.0, 128.0), (-108.0, 156.0), (-180.0, 156.0)], rgb(0x55617a));
+        for x in [-168.0, -140.0] {
+            f.poly(&[(x, 132.0), (x + 14.0, 132.0), (x + 14.0, 146.0), (x, 146.0)], rgb(0xffe28a));
+        }
+        f.poly(&[(-84.0, 0.0), (-22.0, 0.0), (-22.0, 58.0), (-84.0, 58.0)], door);
+        for x in [-88.0, -68.0, -38.0, -18.0] {
+            f.cap((x, 0.0), (x, 56.0), 3.4, CREAM);
+        }
+        f.poly(&[(-98.0, 58.0), (-8.0, 58.0), (-53.0, 80.0)], CREAM);
+    } else if age == 5 {
+        // A dome on a landing deck, lit from inside
+        let hull = rgb(0xd5dbe6);
+        f.cap((-120.0, 96.0), (-64.0, 96.0), 50.0, rgb(0x8fc6de));
+        f.cap((-134.0, 118.0), (-100.0, 126.0), 7.0, WHITE);
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (-14.0, 98.0), (-1100.0, 98.0)], hull);
+        f.poly(&[(-1100.0, 92.0), (-4.0, 92.0), (-10.0, 108.0), (-1100.0, 108.0)], GUNMETAL);
+        f.cap((-186.0, 84.0), (-18.0, 84.0), 2.4, glow(c));
+        f.poly(&[(-86.0, 0.0), (-22.0, 0.0), (-30.0, 58.0), (-78.0, 58.0)], DARK);
+        f.cap((-54.0, 4.0), (-54.0, 54.0), 1.8, glow(c));
+        for y in [16.0, 34.0] {
+            f.cap((-14.0, y), (-17.0, y + 8.0), 2.6, glow(c));
+        }
+    } else if age == 0 {
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (-6.0, 60.0), (-22.0, 104.0), (-60.0, 140.0), (-120.0, 146.0), (-1100.0, 130.0)], STONE);
+        f.poly(&[(-1100.0, 0.0), (-104.0, 0.0), (-120.0, 80.0), (-1100.0, 104.0)], mix(STONE, INK, 0.18));
         f.poly(&[(-28.0, 80.0), (-14.0, 60.0), (-26.0, 50.0), (-44.0, 66.0)], mix(STONE, WHITE, 0.2));
         f.poly(&[(-82.0, 0.0), (-24.0, 0.0), (-26.0, 44.0), (-40.0, 62.0), (-64.0, 62.0), (-80.0, 44.0)], door);
         f.cap((-88.0, 0.0), (-84.0, 58.0), 4.0, BONE);
         f.cap((-18.0, 0.0), (-20.0, 58.0), 4.0, BONE);
-    } else if age == 2 {
+    } else if age == 4 {
         let wall = rgb(0x8f929c);
-        f.poly(&[(-190.0, 0.0), (0.0, 0.0), (-10.0, 112.0), (-190.0, 112.0)], wall);
-        f.poly(&[(-190.0, 110.0), (0.0, 110.0), (-8.0, 128.0), (-190.0, 128.0)], mix(wall, INK, 0.25));
-        f.poly(&[(-190.0, 128.0), (-96.0, 128.0), (-102.0, 158.0), (-190.0, 158.0)], wall);
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (-10.0, 112.0), (-1100.0, 112.0)], wall);
+        f.poly(&[(-1100.0, 110.0), (0.0, 110.0), (-8.0, 128.0), (-1100.0, 128.0)], mix(wall, INK, 0.25));
+        f.poly(&[(-1100.0, 128.0), (-96.0, 128.0), (-102.0, 158.0), (-1100.0, 158.0)], wall);
         for x in [-176.0, -152.0, -128.0] {
             f.poly(&[(x, 136.0), (x + 15.0, 136.0), (x + 15.0, 148.0), (x, 148.0)], rgb(0xffe28a));
         }
@@ -1216,7 +1880,7 @@ pub fn base(side: Side, age: usize, front: f32, ground: f32, size: f32, hurt: f3
         }
     } else {
         let wall = rgb(0xa9a39a);
-        f.poly(&[(-190.0, 0.0), (0.0, 0.0), (0.0, 124.0), (-190.0, 124.0)], wall);
+        f.poly(&[(-1100.0, 0.0), (0.0, 0.0), (0.0, 124.0), (-1100.0, 124.0)], wall);
         for i in 0..6 {
             let x = -12.0 - i as f32 * 32.0;
             f.poly(&[(x - 9.0, 124.0), (x + 9.0, 124.0), (x + 9.0, 142.0), (x - 9.0, 142.0)], wall);

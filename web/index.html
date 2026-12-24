@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Bet the Base</title>
-<meta name="claude:search" content="A strategy game that mixes Age of War, Bloons Tower Defense and a casino. Beat endless rounds of tougher enemies along a winding path with nine kinds of troops, towers and castle defences, and spend tech points on a tech tree between rounds. Bet in-game gold on slots, blackjack, baccarat or roulette. Three ages, a home page and saved progress, drawn as a warm cartoon with a red casino panel.">
+<meta name="claude:search" content="A strategy game that mixes Age of War, Bloons Tower Defense and a casino. Beat endless rounds of tougher enemies along a winding path with nine kinds of troops, towers and castle defences, and spend tech points on a tech tree between rounds. Bet in-game gold on slots, blackjack, baccarat or roulette. Six ages from the Stone Age to the Space Age, each with a new castle and casino, a home page and saved progress, drawn as a warm cartoon with a red casino panel.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#5a1428;color:#fbeccb;font:18px/1.4 system-ui,sans-serif}
@@ -22,7 +22,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-actio
   const fail = e => { console.error(e); msg.hidden = false; msg.style.display = 'grid'; msg.textContent = 'The game could not start in this browser. ' + (e && e.message || ''); };
   addEventListener('unhandledrejection', e => fail(e.reason));
   // The game clears this message once its first frame is on screen.
-  miniquad_add_plugin({ name: 'page', version: 1, register_plugin: () => {}, on_init: () => requestAnimationFrame(() => { msg.style.display = 'none'; canvas.focus(); }) });
+  miniquad_add_plugin({ name: 'page', version: 1, register_plugin: imports => { imports.env.page_full = () => document.fullscreenElement ? 2 : document.fullscreenEnabled ? 1 : 0; }, on_init: () => requestAnimationFrame(() => { msg.style.display = 'none'; canvas.focus(); }) });
   // Saved games. Storage can be blocked, so this falls back to remembering until the page closes.
   const kept = {}, name = slot => 'bet-the-base-' + ['run', 'best'][slot];
   const read = slot => { try { return localStorage.getItem(name(slot)) || ''; } catch { return kept[slot] || ''; } };

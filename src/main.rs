@@ -35,6 +35,7 @@ fn conf() -> Conf {
         window_width: 1280,
         window_height: 720,
         high_dpi: true,
+        fullscreen: !cfg!(target_arch = "wasm32"),
         sample_count: 4,
         ..Default::default()
     }
@@ -50,11 +51,12 @@ struct Fit {
     b: f32,
 }
 impl Fit {
-    fn now() -> Fit {
+    /// `ground` puts all spare height above the layout, where the battlefield simply goes on.
+    fn now(ground: bool) -> Fit {
         let (sw, sh) = (screen_width().max(1.0), screen_height().max(1.0));
         let k = (sw / W).min(sh / H);
         let (mx, my) = ((sw / k - W) / 2.0, sh / k - H);
-        Fit { k, l: -mx, r: W + mx, t: -my * 0.65, b: H + my * 0.35 }
+        Fit { k, l: -mx, r: W + mx, t: if ground { -my } else { -my * 0.65 }, b: if ground { H } else { H + my * 0.35 } }
     }
     fn camera(&self, shake: Vec2) -> Camera2D {
         Camera2D {
@@ -63,9 +65,9 @@ impl Fit {
             ..Default::default()
         }
     }
-    /// The same window with everything `s` times the size, as seen from one fixed point.
-    fn shrunk(&self, s: f32, x: f32) -> Fit {
-        Fit { k: self.k * s, l: x - (x - self.l) / s, r: x + (self.r - x) / s, t: H - (H - self.t) / s, b: H + (self.b - H) / s }
+    /// The same window for things laid out at `s` times the size, with their edge `from` landing on `to`.
+    fn shrunk(&self, s: f32, from: f32, to: f32) -> Fit {
+        Fit { k: self.k * s, l: from - (to - self.l) / s, r: from + (self.r - to) / s, t: H - (H - self.t) / s, b: H + (self.b - H) / s }
     }
     fn mouse(&self) -> Vec2 {
         let (x, y) = mouse_position();
@@ -81,6 +83,16 @@ impl Fit {
         unsafe { get_internal_gl().quad_gl.scissor(px) };
     }
 }
+
+/// How the casino looks in each age: its frame, its inside, and what it is called.
+const CASINOS: [(u32, u32, &str); AGES] = [
+    (0x8a5a34, 0x4a2a1c, "Cave casino"),
+    (0xb8732e, 0x5a2e1a, "Palace of luck"),
+    (0xa92a2c, 0x7f1c26, "Royal casino"),
+    (0x2f6b4c, 0x18402f, "Riverboat casino"),
+    (0x9c2470, 0x4a123f, "Neon casino"),
+    (0x3d4fa8, 0x171c4a, "Star casino"),
+];
 
 /// The games on the machine's tabs.
 #[derive(PartialEq, Clone, Copy)]
@@ -123,6 +135,8 @@ enum Screen {
     Tech,
     Help,
     Enemies,
+    /// A new age has begun.
+    Age,
 }
 
 struct App {
@@ -156,6 +170,8 @@ struct App {
     spot: Spot,
     /// The towers are on the table instead of the troops.
     tower_cards: bool,
+    /// The game fills the whole screen.
+    full: bool,
     /// A tower chosen from the cards, waiting for a place on the map.
     placing: Option<TowerKind>,
     /// A tower on the map that was clicked.
@@ -384,6 +400,12 @@ impl App {
                         self.burst(BASE_FRONT[0] - 40.0, BASE_FOOT - 50.0, 40, GOLD, 380.0, false);
                     }
                 }
+                Event::NewAge(_) => {
+                    self.audio.play(&self.audio.jackpot, 0.5);
+                    self.behind = Screen::Play;
+                    self.screen = Screen::Age;
+                    self.health[0] = self.game.bases[0].hp;
+                }
                 Event::Won { outcome, bet, age } => self.show_win(outcome, bet, age),
                 Event::Card => self.audio.play(&self.audio.card, 0.6),
                 Event::HandOver => self.show_hand(),
@@ -415,7 +437,7 @@ impl App {
             Outcome::ThreeMeteor => {
                 self.banner = {
                 let waits = self.game.phase == Phase::Break;
-                let line = if waits { "The strike lands when the round starts" } else { ["Meteor shower!", "Fire from the sky!", "Air strike!"][age] };
+                let line = if waits { "The strike lands when the round starts" } else { ["Meteor shower!", "Bolts from the gods!", "Fire from the sky!", "Cannon fire!", "Air strike!", "Orbital strike!"][age] };
                 (line.into(), 0.0)
             }
             }
@@ -555,6 +577,9 @@ impl App {
 
     fn keys(&mut self) {
         use KeyCode::*;
+        if is_key_pressed(F11) {
+            self.fill();
+        }
         if is_key_pressed(M) {
             self.audio.on = !self.audio.on;
         }
@@ -567,8 +592,8 @@ impl App {
                     }
                 }
             }
-            Screen::Odds | Screen::Tech | Screen::Help | Screen::Enemies => {
-                let again = [(O, Screen::Odds), (T, Screen::Tech)].iter().any(|(k, s)| is_key_pressed(*k) && self.screen == *s);
+            Screen::Odds | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
+                let again = [(O, Screen::Odds), (T, Screen::Tech), (Enter, Screen::Age)].iter().any(|(k, s)| is_key_pressed(*k) && self.screen == *s);
                 if self.screen == Screen::Tech {
                     for (i, k) in [Key1, Key2, Key3, Key4, Key5, Key6].into_iter().enumerate() {
                         if is_key_pressed(k) {
@@ -656,6 +681,17 @@ impl App {
                     self.screen = Screen::Paused;
                 }
             }
+        }
+    }
+
+    /// Switches between full screen and a window.
+    fn fill(&mut self) {
+        // Pages that sit inside another page may not be allowed to.
+        let Some(now) = save::full_screen(self.full) else { return };
+        self.full = !now;
+        set_fullscreen(self.full);
+        if !self.full && cfg!(not(target_arch = "wasm32")) {
+            request_new_screen_size(W, H);
         }
     }
 
@@ -751,7 +787,7 @@ impl App {
         // The casino sign over the player's door.
         let (sx, sy) = (BASE_FRONT[0] - 92.0, BASE_FOOT - 88.0);
         rrect(sx - 4.0, sy - 4.0, 100.0, 36.0, 9.0, INK);
-        rrect(sx, sy, 92.0, 28.0, 7.0, RED);
+        rrect(sx, sy, 92.0, 28.0, 7.0, mix(rgb(CASINOS[g.age()].0), WHITE, 0.08));
         bulbs(sx + 4.0, sy + 4.0, 84.0, 20.0, 12.0, t, g.betting());
         self.text("Casino", sx + 46.0, sy + 20.0, 18.0, CREAM, 0.5);
 
@@ -780,6 +816,16 @@ impl App {
         }
         let mut things: Vec<(Vec2, Thing)> = vec![];
         things.extend(map::PROPS.iter().chain(map::WILD.iter()).map(|p| (vec2(p.1, p.2), Thing::Prop(p.0, p.3))));
+        // On windows of another shape the land goes on past the edges of the map.
+        for i in 0..160 {
+            let hash = |k: f32| ((i as f32 * 12.9898 + k).sin() * 43758.547).fract().abs();
+            let (x, y) = (-560.0 + hash(1.0) * 2400.0, -420.0 + hash(5.0) * 860.0);
+            let beside = (x < -6.0 || x > W + 6.0) && !(120.0..330.0).contains(&y);
+            let above = y < 20.0 && !(400.0..880.0).contains(&x);
+            if (beside || above) && x > f.l - 40.0 && x < f.r + 40.0 && y > f.t - 10.0 {
+                things.push((vec2(x, y), Thing::Prop(map::Prop::Tree, 14.0 + hash(9.0) * 9.0)));
+            }
+        }
         things.extend(g.towers.iter().map(|w| (vec2(w.at.0, w.at.1 + 8.0), Thing::Tower(w))));
         for u in &g.units {
             // Look a little ahead to see which way the path turns.
@@ -809,7 +855,7 @@ impl App {
                     let size = FIGURE * if u.giant { 1.4 } else { 1.0 };
                     draw_ellipse(p.x, p.y, half + 4.0, 4.5, 0.0, fade(INK, 0.28));
                     if u.slow > 0.0 {
-                        draw_ellipse(p.x, p.y + 1.0, half + 7.0, 6.0, 0.0, if g.age() == 0 { rgb(0x3b2a35) } else { rgb(0xd98a22) });
+                        draw_ellipse(p.x, p.y + 1.0, half + 7.0, 6.0, 0.0, if g.age() < 2 { rgb(0x3b2a35) } else { rgb(0xd98a22) });
                     }
                     Fig::new(p.x, p.y, *face, size)
                         .unit(u.kind, u.age, team(u.side), u.walk * 0.8, u.swing)
@@ -859,13 +905,19 @@ impl App {
                 draw_poly(p.x, p.y, 16, r, 0.0, c);
             };
             match s.tower {
-                Some(TowerKind::Boulder) => ball(6.5, if s.age == 0 { rgb(0xa89a90) } else { rgb(0x4a4650) }),
-                Some(TowerKind::Tar) => ball(5.0, if s.age == 0 { rgb(0x5a4350) } else { rgb(0xf0a02c) }),
+                Some(TowerKind::Boulder) => ball(6.5, [rgb(0xa89a90), rgb(0xa89a90), rgb(0x4a4650), INK, rgb(0x4a4650), rgb(0x8ff0ff)][s.age]),
+                Some(TowerKind::Tar) => ball(5.0, [rgb(0x5a4350), rgb(0x5a4350), rgb(0xf0a02c), rgb(0xe8eef0), rgb(0xf0802c), rgb(0xbfeaff)][s.age]),
                 None if s.splash > 0.0 => {
                     draw_poly(q.x, q.y, 14, 5.0, 0.0, fade(rgb(0xf0802c), 0.8));
-                    ball(5.0, [rgb(0xb5703a), rgb(0x3a3844), RED][s.age]);
+                    ball(5.0, [rgb(0xb5703a), BRASS, rgb(0x3a3844), INK, RED, rgb(0x8ff0ff)][s.age]);
                 }
                 None if s.age == 0 => ball(3.2, rgb(0xa89a90)),
+                _ if s.age == AGES - 1 => {
+                    // Lasers
+                    let q = at((s.t - 0.3).max(0.0));
+                    draw_line(q.x, q.y, p.x, p.y, 7.0, fade(rgb(0x5fe0ff), 0.45));
+                    draw_line(q.x, q.y, p.x, p.y, 2.6, WHITE);
+                }
                 _ => {
                     draw_line(q.x, q.y, p.x, p.y, 4.5, INK);
                     draw_line(q.x, q.y, p.x, p.y, 2.0, CREAM);
@@ -899,7 +951,7 @@ impl App {
     fn draw_guns(&self) {
         let (g, cloth) = (&self.game, team(Side::Player));
         // How high the roof is at the two places, in each age
-        let (left, right) = [(192.0, 214.0), (200.0, 200.0), (199.0, 199.0)][g.age()];
+        let (left, right) = [(192.0, 214.0), (194.0, 223.0), (200.0, 200.0), (199.0, 199.0), (199.0, 199.0), (214.0, 214.0)][g.age()];
         let kick = |i: usize| g.gun(i).map_or(0.0, |s| ((g.guns[i] - s.every) / 0.3 + 1.0).clamp(0.0, 1.0));
         let archers = g.techs.level(GUNS[0].1).min(3);
         for n in 0..archers {
@@ -912,7 +964,7 @@ impl App {
         if g.gun(2).is_some() {
             // The pot hangs from a beam beside the gate.
             let mut f = Fig::beam(120.0, 246.0);
-            f = f.tower(TowerKind::Tar, g.age().min(1), cloth, kick(2));
+            f = f.tower(TowerKind::Tar, g.age().min(2), cloth, kick(2));
             f.draw(0.0, false);
         }
     }
@@ -948,33 +1000,52 @@ impl App {
     }
 
     fn draw_hud(&mut self) {
+        // Short enough to leave the top of the path free
+        const BAR: f32 = 262.0;
         let g = &self.game;
         for (i, name) in ["Your base", "Enemy base"].iter().enumerate() {
             let a = &g.bases[i];
-            let (x, align) = if i == 0 { (20.0, 0.0) } else { (W - 20.0 - 300.0, 1.0) };
-            let y = 18.0;
+            let (x, align) = if i == 0 { (self.fit.l + 20.0, 0.0) } else { (self.fit.r - 20.0 - BAR, 1.0) };
+            let y = self.fit.t + 18.0;
             let k = (a.hp / a.max_hp).clamp(0.0, 1.0);
-            rrect(x - 3.0, y - 3.0, 306.0, 34.0, 12.0, INK);
-            rrect(x, y, 300.0, 28.0, 10.0, rgb(0x5d4038));
+            rrect(x - 3.0, y - 3.0, BAR + 6.0, 34.0, 12.0, INK);
+            rrect(x, y, BAR, 28.0, 10.0, rgb(0x5d4038));
             if k > 0.07 {
-                let w = 300.0 * k;
+                let w = BAR * k;
                 let c = mix(team([Side::Player, Side::Enemy][i]), WHITE, self.hurt[i] * 0.6);
-                rrect(if i == 0 { x } else { x + 300.0 - w }, y, w, 28.0, 10.0, c);
+                rrect(if i == 0 { x } else { x + BAR - w }, y, w, 28.0, 10.0, c);
             }
-            self.loud(name, x + 10.0 + 280.0 * align, y + 21.0, 20.0, CREAM, align);
-            self.loud(&format!("{} health", num(a.hp.max(0.0).ceil())), x + 290.0 - 280.0 * align, y + 21.0, 20.0, CREAM, 1.0 - align);
+            self.loud(name, x + 10.0 + (BAR - 20.0) * align, y + 21.0, 20.0, CREAM, align);
+            self.loud(&format!("{} health", num(a.hp.max(0.0).ceil())), x + BAR - 10.0 - (BAR - 20.0) * align, y + 21.0, 20.0, CREAM, 1.0 - align);
             // Say why the bar is going down.
             if g.phase == Phase::Battle && self.hit_ago[i] < 1.5 {
                 let why = if i == 0 { "Enemies are hitting your base" } else { "Your troops are hitting the base" };
-                self.loud(why, x + 300.0 * align, y + 54.0, 18.0, rgb(0xffb09f), align);
+                self.loud(why, x + BAR * align, y + if i == 0 { 76.0 } else { 54.0 }, 18.0, rgb(0xffb09f), align);
             }
         }
+        // How far it is to the next age
+        let (x, y) = (self.fit.l + 20.0, self.fit.t + 52.0);
+        rrect(x - 3.0, y - 3.0, BAR + 6.0, 24.0, 9.0, INK);
+        rrect(x, y, BAR, 18.0, 7.0, rgb(0x5d4038));
+        let line = match g.progress() {
+            Some((have, need)) => {
+                let from = AGE_POINTS[g.age()] as f32;
+                let k = ((have as f32 - from) / (need as f32 - from)).clamp(0.0, 1.0);
+                rrect(x, y, 14.0 + (BAR - 14.0) * k, 18.0, 7.0, BRASS);
+                format!("{}: {have} of {need} to {}", AGE_NAMES[g.age()], AGE_NAMES[g.age() + 1])
+            }
+            None => {
+                rrect(x, y, BAR, 18.0, 7.0, BRASS);
+                format!("{}: the last age", AGE_NAMES[g.age()])
+            }
+        };
+        self.text(&line, x + BAR / 2.0, y + 14.0, 14.0, CREAM, 0.5);
         let left = match (g.phase, g.enemies_left()) {
             (Phase::Break, _) => "get ready".to_string(),
             (_, 1) => "1 enemy left".to_string(),
             (_, n) => format!("{n} enemies left"),
         };
-        self.loud(&format!("Round {}: {left}", g.round), W / 2.0, 42.0, 28.0, CREAM, 0.5);
+        self.loud(&format!("Round {}: {left}", g.round), W / 2.0, self.fit.t + 42.0, 28.0, CREAM, 0.5);
 
         if self.placing.is_some() {
             self.loud("Click beside the path on your land. Right click to cancel", 330.0, PANEL - 14.0, 21.0, CREAM, 0.5);
@@ -990,7 +1061,7 @@ impl App {
         // Small round buttons under the clock
         let speed = format!("Speed {}x (F)", g.speed);
         for (i, label) in ["Pause", &speed, "Tech (T)"].iter().enumerate() {
-            let r = Rect::new(W / 2.0 - 183.0 + i as f32 * 124.0, 56.0, 118.0, 28.0);
+            let r = Rect::new(W / 2.0 - 183.0 + i as f32 * 124.0, self.fit.t + 56.0, 118.0, 28.0);
             let hot = self.over(r);
             rrect(r.x, r.y, r.w, r.h, 12.0, fade(INK, if hot { 0.9 } else { 0.72 }));
             self.text(label, r.x + r.w / 2.0, r.y + 20.0, 18.0, CREAM, 0.5);
@@ -1012,10 +1083,11 @@ impl App {
         draw_rectangle(f.l, PANEL - 2.0, f.r - f.l, 6.0, BRASS);
 
         // Purse, the two sets of cards, and army size
-        coin(38.0, 495.0, 15.0);
-        self.text(&num(self.game.gold.floor()), 60.0, 507.0, 34.0, rgb(0xffd666), 0.0);
+        let (left, right) = self.shelf();
+        coin(left + 18.0, 495.0, 15.0);
+        self.text(&num(self.game.gold.floor()), left + 40.0, 507.0, 34.0, rgb(0xffd666), 0.0);
         for (i, label) in ["Troops", "Towers"].iter().enumerate() {
-            let r = Rect::new(204.0 + i as f32 * 118.0, 479.0, 110.0, 30.0);
+            let r = Rect::new(left + 184.0 + i as f32 * 118.0, 479.0, 110.0, 30.0);
             let open = self.tower_cards == (i == 1);
             let hot = !open && self.over(r);
             rrect(r.x - 2.5, r.y - 2.5, r.w + 5.0, r.h + 5.0, 12.0, INK);
@@ -1034,7 +1106,7 @@ impl App {
             n if g.phase == Phase::Break => format!("{army}, {n} ready"),
             n => format!("{army}, {n} on the way"),
         };
-        self.text(&army, 780.0, 502.0, 20.0, CREAM, 1.0);
+        self.text(&army, right, 502.0, 20.0, CREAM, 1.0);
 
         if self.tower_cards {
             for i in 0..TOWERS.len() {
@@ -1046,7 +1118,7 @@ impl App {
 
         // The casino, with its own scale
         let mouse = self.mouse;
-        self.fit = f.shrunk(CASINO, W - 14.0);
+        self.fit = f.shrunk(CASINO, W - 14.0, f.r - 14.0);
         self.mouse = self.fit.mouse();
         set_camera(&self.fit.camera(Vec2::ZERO));
         self.draw_machine();
@@ -1056,13 +1128,20 @@ impl App {
         set_camera(&self.fit.camera(Vec2::ZERO));
     }
 
+    /// Where the cards start and end: from the edge of the window to the casino.
+    fn shelf(&self) -> (f32, f32) {
+        (self.fit.l + 20.0, self.fit.r - 500.0)
+    }
     /// Nine troops in three groups, one for each type.
     fn troop_cards(&mut self) {
         let mut tip = None;
+        let (left, right) = self.shelf();
+        let pitch = (right - left + 12.5) / 3.0;
+        let wide = (pitch - 20.5) / 3.0;
         for (s, squad) in SQUADS.iter().enumerate() {
-            let x = 20.0 + s as f32 * 257.5;
+            let x = left + s as f32 * pitch;
             for (n, kind) in squad.iter().enumerate() {
-                let r = Rect::new(x + n as f32 * 83.0, 547.0, 79.0, 155.0);
+                let r = Rect::new(x + n as f32 * (wide + 4.0), 547.0, wide, 155.0);
                 if self.troop_card(*kind, s * 3 + n + 1, r) {
                     tip = Some((*kind, r));
                 }
@@ -1074,8 +1153,8 @@ impl App {
         }
         let plural = ["Fighters", "Shooters", "Heavies"];
         for (s, c) in CLASSES.into_iter().enumerate() {
-            let x = 20.0 + s as f32 * 257.5;
-            rrect(x, 516.0, 245.0, 21.0, 8.0, rgb(0x3f0d1c));
+            let x = left + s as f32 * pitch;
+            rrect(x, 516.0, pitch - 12.5, 21.0, 8.0, rgb(0x3f0d1c));
             badge(c, x + 13.0, 526.5, 7.5);
             let line = format!("{} beat {}", plural[s], plural[c.beats() as usize].to_lowercase());
             let w = self.text(&line, x + 26.0, 532.0, 15.5, CREAM, 0.0);
@@ -1161,8 +1240,9 @@ impl App {
     /// What a troop is for and its numbers, in one line above the cards.
     fn troop_tip(&self, kind: Kind, card: Rect) {
         let g = &self.game;
-        rrect(20.0, 514.0, 760.0, 24.0, 8.0, CREAM);
-        self.text(about(kind), 32.0, 531.5, 16.5, rgb(0xa3261e), 0.0);
+        let (left, right) = self.shelf();
+        rrect(left, 514.0, right - left, 24.0, 8.0, CREAM);
+        self.text(about(kind), left + 12.0, 531.5, 16.5, rgb(0xa3261e), 0.0);
         let corner = Rect::new(card.x - 3.0, card.y - 9.0, 24.0, 24.0);
         let line = if g.phase == Phase::Break && g.benched(kind) > 0 && self.over(corner) {
             format!("Send one home: +{} gold", num(g.dismiss_price(kind)))
@@ -1170,11 +1250,13 @@ impl App {
             let (hp, dmg) = g.strength(kind);
             format!("Health {}, damage {} every {:.1}s", num(hp.round()), num(dmg.round()), stats(kind, 0).every)
         };
-        self.text(&line, 768.0, 531.5, 16.5, INK, 1.0);
+        self.text(&line, right - 12.0, 531.5, 16.5, INK, 1.0);
     }
 
     fn tower_card(&mut self, i: usize) {
-        let r = Rect::new(20.0 + i as f32 * 192.5, 520.0, 182.0, 182.0);
+        let (left, right) = self.shelf();
+        let pitch = (right - left + 10.0) / 4.0;
+        let r = Rect::new(left + i as f32 * pitch, 520.0, pitch - 10.0, 182.0);
         let kind = TOWERS[i];
         let g = &self.game;
         let (age, known, on) = (g.tower_age(kind), g.tower_known(kind), g.can_tower(kind));
@@ -1183,7 +1265,7 @@ impl App {
         self.text(tower_stats(kind, age).name, r.x + 40.0, y + 29.0, 22.0, INK, 0.0);
         draw_poly(r.x + 22.0, y + 22.0, 24, 11.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
         self.text(TOWER_KEYS[i].1, r.x + 22.0, y + 28.0, 16.0, CREAM, 0.5);
-        Fig::new(r.x + 134.0, y + 150.0, 1.0, 1.5).tower(kind, age, team(Side::Player), 0.0).draw(0.0, !on);
+        Fig::new(r.x + r.w - 48.0, y + 150.0, 1.0, 1.35).tower(kind, age, team(Side::Player), 0.0).draw(0.0, !on);
         let lines = match kind {
             TowerKind::Spear => ["Quick shots", "at one enemy.", "Hits balloons."],
             TowerKind::Boulder => ["Slow blasts", "into a group.", "Ground only."],
@@ -1210,8 +1292,10 @@ impl App {
         let busy = self.game.betting();
         let party = busy || (self.board.2 == 2 && self.board.1 < 2.5);
         rrect(x - 4.0, top - 4.0, 564.0, 318.0, 26.0, INK);
-        rrect(x, top, 556.0, 310.0, 22.0, rgb(0xa92a2c));
-        rrect(x + 18.0, top + 18.0, 520.0, 274.0, 14.0, rgb(0x7f1c26));
+        let (frame, inside, _) = CASINOS[self.game.age()];
+        let (frame, inside) = (rgb(frame), rgb(inside));
+        rrect(x, top, 556.0, 310.0, 22.0, frame);
+        rrect(x + 18.0, top + 18.0, 520.0, 274.0, 14.0, inside);
         bulbs(x + 9.0, top + 9.0, 538.0, 292.0, 25.0, self.clock, party);
 
         // Which game to play
@@ -1219,7 +1303,7 @@ impl App {
             let r = Rect::new(x + 24.0 + i as f32 * 128.0, top + 24.0, 124.0, 34.0);
             let open = self.parlor == *p;
             let hot = !busy && !open && self.over(r);
-            let c = if open { GOLD } else if hot { rgb(0xb8443c) } else { rgb(0x9c2f30) };
+            let c = if open { GOLD } else { mix(inside, mix(frame, WHITE, 0.12), if hot { 1.0 } else { 0.6 }) };
             rrect(r.x, r.y, r.w, r.h, 10.0, c);
             let ink = if open { INK } else { fade(CREAM, if busy { 0.45 } else { 1.0 }) };
             self.text(name, r.x + r.w / 2.0, r.y + 23.5, 20.0, ink, 0.5);
@@ -1505,7 +1589,7 @@ impl App {
         draw_rectangle(f.l, f.t, f.r - f.l, f.b - f.t, fade(rgb(0x1f0a12), a));
     }
     fn sheet(&self, w: f32, h: f32) -> (f32, f32) {
-        let (x, y) = ((W - w) / 2.0, (H - h) / 2.0);
+        let (x, y) = ((W - w) / 2.0, (self.fit.t + self.fit.b - h) / 2.0);
         rrect(x - 5.0, y - 5.0, w + 10.0, h + 14.0, 27.0, INK);
         rrect(x, y, w, h, 22.0, rgb(0xa92a2c));
         rrect(x + 18.0, y + 18.0, w - 36.0, h - 36.0, 12.0, CREAM);
@@ -1546,7 +1630,7 @@ impl App {
             self.text(&format!("{p}%"), x + 812.0, ly + 9.0, 24.0, INK, 1.0);
         }
         self.text(
-            &format!("On average {:.0} of every 100 gold bet comes back. Three skulls help the enemy.", slots::payback(self.game.techs.level(tech::Tech::Charm)) * 100.0),
+            &format!("On average {:.0} of every 100 gold bet comes back. Three skulls help the enemy.", slots::payback(self.game.techs.level(tech::Tech::Charm), self.game.age()) * 100.0),
             W / 2.0,
             y + 562.0,
             21.0,
@@ -1635,7 +1719,7 @@ impl App {
     }
 
     fn frame(&mut self) {
-        self.fit = Fit::now();
+        self.fit = Fit::now(!self.on_home());
         self.mouse = self.fit.mouse();
         self.click = is_mouse_button_pressed(MouseButton::Left);
         self.update(get_frame_time().min(0.1));
@@ -1669,6 +1753,7 @@ impl App {
             Screen::Enemies => self.draw_enemies(),
             Screen::Paused => self.draw_paused(),
             Screen::Odds => self.draw_odds(),
+            Screen::Age => self.draw_age(),
             Screen::Play if self.game.phase == Phase::Over => self.draw_end(),
             Screen::Play => {}
         }
@@ -1754,7 +1839,7 @@ async fn main() {
     let font = load_ttf_font_from_bytes(include_bytes!("../assets/LilitaOne-Regular.ttf")).expect("bundled font");
     let mut app = App {
         font,
-        fit: Fit::now(),
+        fit: Fit::now(false),
         audio: Audio::load().await,
         game: Game::new(1),
         screen: Screen::Home,
@@ -1773,6 +1858,7 @@ async fn main() {
         pick: Pick::Player,
         spot: Spot::Red,
         tower_cards: false,
+        full: cfg!(not(target_arch = "wasm32")),
         placing: None,
         chosen: None,
         dragging: false,

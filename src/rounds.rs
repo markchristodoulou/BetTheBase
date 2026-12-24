@@ -18,9 +18,12 @@ pub fn haste(r: u32) -> f32 {
 /// Which age round `r`'s enemies dress in.
 pub fn look(r: u32) -> usize {
     match r {
-        0..=8 => 0,
-        9..=18 => 1,
-        _ => 2,
+        0..=4 => 0,
+        5..=9 => 1,
+        10..=14 => 2,
+        15..=20 => 3,
+        21..=27 => 4,
+        _ => 5,
     }
 }
 /// The round each enemy first shows up in.

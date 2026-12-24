@@ -51,9 +51,14 @@ pub fn odds(charm: u32) -> [(Outcome, u32); 10] {
     })
 }
 
+/// What three coins multiply the bet by. The casino's jackpot grows with every age.
+pub fn jackpot(age: usize) -> f32 {
+    8.0 + 0.5 * age as f32
+}
+
 /// The share of all bets that comes back over time, with prizes at shop prices.
-pub fn payback(charm: u32) -> f32 {
-    0.815 + 0.0225 * charm as f32
+pub fn payback(charm: u32, age: usize) -> f32 {
+    0.815 + 0.0225 * charm as f32 + 0.02 * (jackpot(age) - jackpot(0))
 }
 
 /// The slot prizes are worked out for a bet of this size and grow or shrink with the real bet.
@@ -119,7 +124,7 @@ pub fn prize(o: Outcome, age: usize, bet: f32) -> Prize {
     };
     let gold = |gold: f32| Prize { gold, ..Default::default() };
     match o {
-        Outcome::Jackpot => gold(bet * 8.0),
+        Outcome::Jackpot => gold(bet * jackpot(age)),
         Outcome::PairCoin => gold(bet * 1.5),
         Outcome::ThreeClub => troops(Kind::Melee, 3.0),
         Outcome::ThreeBow => troops(Kind::Ranged, 3.75),
@@ -182,6 +187,7 @@ pub fn reels_for(o: Outcome, rand: &mut impl FnMut() -> f32) -> [Sym; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::AGES;
 
     #[test]
     fn reels_always_show_the_result_that_is_paid() {
@@ -202,7 +208,7 @@ mod tests {
     fn the_house_keeps_an_edge_at_every_bet_age_and_charm() {
         for charm in 0..=3 {
             assert_eq!(odds(charm).iter().map(|o| o.1).sum::<u32>(), 100);
-            for age in 0..3 {
+            for age in 0..AGES {
                 for bet in [1.0, 7.0, 20.0, 33.0, 60.0, 500.0, 25_000.0] {
                     let mut back = 0.0;
                     for (o, p) in odds(charm) {
@@ -210,7 +216,7 @@ mod tests {
                         let troops = w.troops.map_or(0.0, |(k, n)| stats(k, age).cost * n as f32);
                         back += p as f32 / 100.0 * (w.gold + troops);
                     }
-                    let want = payback(charm);
+                    let want = payback(charm, age);
                     let ratio = back / bet;
                     // Bets too big for one strike get the rest of it back as gold, at most 3%.
                     assert!(ratio > want - 0.002 && ratio < want + 0.031, "charm {charm} age {age} bet {bet}: {ratio}");

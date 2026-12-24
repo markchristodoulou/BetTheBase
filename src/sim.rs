@@ -176,6 +176,8 @@ pub enum Event {
     /// See `Game::report`.
     RoundEnd,
     Researched(Tech),
+    /// A new castle, a better casino, and new forms to learn.
+    NewAge(usize),
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -324,14 +326,17 @@ impl Game {
     pub fn tower_age(&self, kind: TowerKind) -> usize {
         self.techs.level(tech::tower(kind)[0]) as usize
     }
-    /// How modern the player is overall. The base and the land follow it, and so do air strikes.
+    /// The age the player is in. The castle, the casino and the land follow it, and no troop or tower can get ahead of it.
     pub fn age(&self) -> usize {
-        let forms = KINDS.map(|k| self.troop_age(k)).iter().sum::<usize>() + TOWERS.map(|k| self.tower_age(k)).iter().sum::<usize>();
-        match forms {
-            0..=4 => 0,
-            5..=16 => 1,
-            _ => 2,
-        }
+        self.techs.age()
+    }
+    /// Points spent so far and the points that open the next age, or None in the last one.
+    pub fn progress(&self) -> Option<(u32, u32)> {
+        AGE_POINTS.get(self.age() + 1).map(|need| (self.techs.spent().min(*need), *need))
+    }
+    /// Health of the player's castle: every age builds a stronger one.
+    fn castle_hp(&self) -> f32 {
+        BASE_HP * (1.0 + 0.25 * self.tech(Tech::Walls) + 0.2 * self.age() as f32)
     }
     /// The price of a troop in its present form.
     pub fn price(&self, kind: Kind) -> f32 {
@@ -416,20 +421,23 @@ impl Game {
     // ---- The tech tree ----
 
     pub fn can_research(&self, t: Tech) -> bool {
-        self.phase != Phase::Over && !self.techs.maxed(t) && self.techs.missing(t).is_none() && self.points >= self.techs.cost(t)
+        self.phase != Phase::Over && !self.techs.maxed(t) && self.techs.missing(t).is_none() && self.techs.too_early(t).is_none() && self.points >= self.techs.cost(t)
     }
     pub fn research(&mut self, t: Tech) -> bool {
         if !self.can_research(t) {
             return false;
         }
+        let before = self.age();
         self.points -= self.techs.cost(t);
         self.techs.0[t as usize] += 1;
-        if t == Tech::Walls {
-            let b = &mut self.bases[0];
-            b.max_hp += BASE_HP * 0.25;
-            b.hp += BASE_HP * 0.25;
-        }
+        let hp = self.castle_hp();
+        let b = &mut self.bases[0];
+        b.hp += hp - b.max_hp;
+        b.max_hp = hp;
         self.events.push(Event::Researched(t));
+        if self.age() > before {
+            self.events.push(Event::NewAge(self.age()));
+        }
         true
     }
 
@@ -777,7 +785,7 @@ impl Game {
 
     /// Gold each battle second.
     pub fn income(&self) -> f32 {
-        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes))
+        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes) + 0.1 * self.age() as f32)
     }
 
     fn train(&mut self) {
@@ -1189,7 +1197,7 @@ impl Game {
         let held = self.spin.as_ref().map_or(0.0, |s| s.bet) + table;
         let t = &self.tally;
         [
-            "save 2".to_string(),
+            "save 3".to_string(),
             format!("seed {}", self.seed),
             format!("round {}", self.round),
             format!("gold {}", self.gold + held),
@@ -1212,10 +1220,11 @@ impl Game {
             text.lines().find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix(' ').or(v.is_empty().then_some(""))))
         };
         let num = |key: &str| get(key)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
-        // Version 1 had another path and one age for everything.
-        let old = match get("save")? {
-            "1" => true,
-            "2" => false,
+        // Version 1 had another path and one age for everything. Version 2 had three ages.
+        let version = match get("save")? {
+            "1" => 1,
+            "2" => 2,
+            "3" => 3,
             _ => return None,
         };
         let mut g = Game::new(get("seed")?.parse().ok()?);
@@ -1224,16 +1233,16 @@ impl Game {
         g.gold = num("gold")?;
         g.points = get("points")?.parse().ok()?;
         g.bought = get("bought")?.parse().ok()?;
-        g.techs = Techs::load(get("techs")?)?;
-        g.bases[0].max_hp = BASE_HP * (1.0 + 0.25 * g.techs.n(Tech::Walls));
+        g.techs = Techs::load(get("techs")?, version < 3)?;
+        g.bases[0].max_hp = g.castle_hp();
         g.bases[0].hp = num("hp")?.clamp(1.0, g.bases[0].max_hp);
         g.bet = num("bet")?.max(1.0);
         for t in get("towers")?.split(',').filter(|t| !t.is_empty()) {
             let v: Vec<f32> = t.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
             let [kind, level, x, y, spent] = v[..] else { return None };
             let kind = *TOWERS.get(kind as usize)?;
-            let level = (level as usize).min(AGES - 1);
-            if old || !map::buildable((x, y)) {
+            let level = (level as usize * if version < 3 { 2 } else { 1 }).min(AGES - 1);
+            if version == 1 || !map::buildable((x, y)) {
                 // The map has changed since, so towers in the way are paid back to be placed again.
                 g.gold += spent;
                 g.moved = true;

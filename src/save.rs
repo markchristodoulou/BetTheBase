@@ -13,6 +13,13 @@ mod store {
         fn save_put(slot: u32, text: *const u8, len: u32);
         fn save_len(slot: u32) -> u32;
         fn save_get(slot: u32, into: *mut u8, len: u32);
+        /// 0 when it is not allowed, 1 for a window, 2 for the full screen.
+        fn page_full() -> u32;
+    }
+    /// Whether the game fills the screen now, or None when this page may not do that.
+    pub fn full_screen(_: bool) -> Option<bool> {
+        let now = unsafe { page_full() };
+        (now > 0).then_some(now == 2)
     }
     pub fn put(slot: super::Slot, text: &str) {
         unsafe { save_put(slot as u32, text.as_ptr(), text.len() as u32) }
@@ -28,6 +35,11 @@ mod store {
 #[cfg(not(target_arch = "wasm32"))]
 mod store {
     use std::{env, fs, path::PathBuf};
+
+    /// On a computer the game always knows and always may.
+    pub fn full_screen(now: bool) -> Option<bool> {
+        Some(now)
+    }
 
     fn file(slot: super::Slot) -> Option<PathBuf> {
         let home = env::var_os("APPDATA")
@@ -48,4 +60,4 @@ mod store {
 }
 
 /// An empty text forgets the slot.
-pub use store::{get, put};
+pub use store::{full_screen, get, put};

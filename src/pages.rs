@@ -45,8 +45,8 @@ impl App {
         }
 
         // Your casino against their castle
-        base(Side::Player, 2, 292.0, 606.0, 1.5, 0.0, t);
-        base(Side::Enemy, 1, W - 292.0, 606.0, 1.5, 0.0, t);
+        base(Side::Player, 5, 292.0, 606.0, 1.5, 0.0, t);
+        base(Side::Enemy, 2, W - 292.0, 606.0, 1.5, 0.0, t);
         let sign = Rect::new(92.0, 396.0, 176.0, 46.0);
         rrect(sign.x - 5.0, sign.y - 5.0, sign.w + 10.0, sign.h + 10.0, 14.0, INK);
         rrect(sign.x, sign.y, sign.w, sign.h, 10.0, RED);
@@ -57,8 +57,8 @@ impl App {
         let (us, them) = (team(Side::Player), team(Side::Enemy));
         let walk = t * 46.0;
         let bob = |i: f32| ((t * 5.0 + i).sin() * 1.5).abs();
-        let ours = [(56.0, 660.0, Kind::Heavy, 2, 1.0), (170.0, 672.0, Kind::Heavy, 1, 1.0), (264.0, 664.0, Kind::Ranged, 2, 1.25), (334.0, 676.0, Kind::Strong, 0, 1.15), (414.0, 664.0, Kind::Guard, 1, 1.25)];
-        let theirs = [(1216.0, 668.0, Kind::Boss, 0, 1.15), (1108.0, 676.0, Kind::Brute, 1, 1.2), (1034.0, 662.0, Kind::Shaman, 0, 1.2), (962.0, 676.0, Kind::Melee, 0, 1.2), (872.0, 668.0, Kind::Runner, 0, 1.25)];
+        let ours = [(56.0, 660.0, Kind::Heavy, 5, 1.0), (170.0, 672.0, Kind::Heavy, 3, 1.0), (264.0, 664.0, Kind::Ranged, 4, 1.25), (334.0, 676.0, Kind::Strong, 0, 1.15), (414.0, 664.0, Kind::Melee, 1, 1.25)];
+        let theirs = [(1216.0, 668.0, Kind::Boss, 0, 1.15), (1108.0, 676.0, Kind::Brute, 2, 1.2), (1034.0, 662.0, Kind::Shaman, 0, 1.2), (962.0, 676.0, Kind::Melee, 0, 1.2), (872.0, 668.0, Kind::Runner, 0, 1.25)];
         for (side, crowd) in [(1.0, ours), (-1.0, theirs)] {
             for (i, (x, y, kind, age, s)) in crowd.into_iter().enumerate() {
                 draw_ellipse(x, y, enemy_stats(kind).half * 1.4 + 6.0, 6.0, 0.0, fade(INK, 0.28));
@@ -96,7 +96,9 @@ impl App {
         let run = self.saved_game().map(|g| g.round);
         let sure = self.sure && run.is_some();
         let sound = if self.audio.on { "Sound: on" } else { "Sound: off" };
-        let mut y = 216.0;
+        let full = save::full_screen(self.full);
+        let screen = if full == Some(true) { "Full screen: on" } else { "Full screen: off" };
+        let mut y = 210.0;
         // The big button carries on with a saved run, or starts the first one.
         let first = match run {
             Some(r) => format!("Continue round {r}"),
@@ -113,24 +115,34 @@ impl App {
         }
         y += 94.0;
         let new = if sure { "Sure? This ends your run" } else { "New game" };
-        let rows: Vec<(&str, usize)> = [(new, 0), ("How to play", 1), ("Enemies", 2), (sound, 3)].into_iter().filter(|r| r.1 > 0 || run.is_some()).collect();
+        let rows: Vec<(&str, usize)> = [(new, 0), ("How to play", 1), ("Enemies", 2), (sound, 3), (screen, 4), ("Quit", 5)]
+            .into_iter()
+            .filter(|r| match r.1 {
+                0 => run.is_some(),
+                4 => full.is_some(),
+                // A browser tab has its own way out.
+                5 => cfg!(not(target_arch = "wasm32")),
+                _ => true,
+            }).collect();
         for (label, what) in rows {
-            let r = Rect::new(W / 2.0 - 140.0, y, 280.0, 46.0);
+            let r = Rect::new(W / 2.0 - 140.0, y, 280.0, 42.0);
             let (hit, lift) = self.button(r, if what == 0 && sure { GOLD } else { CREAM }, true);
-            self.text(label, W / 2.0, y + 31.0 + lift, 24.0, INK, 0.5);
-            y += 60.0;
+            self.text(label, W / 2.0, y + 28.0 + lift, 23.0, INK, 0.5);
+            y += 53.0;
             if hit {
                 match what {
                     0 if sure => return self.new_game(),
                     0 => self.sure = true,
                     1 => self.show(Screen::Help),
                     2 => self.show(Screen::Enemies),
+                    4 => self.fill(),
+                    5 => std::process::exit(0),
                     _ => self.audio.on = !self.audio.on,
                 }
             }
         }
         if self.best > 0 {
-            self.loud(&format!("Best round: {}", self.best), W / 2.0, y + 26.0, 28.0, rgb(0xffe28a), 0.5);
+            self.loud(&format!("Best round: {}", self.best), W / 2.0, y + 22.0, 26.0, rgb(0xffe28a), 0.5);
         }
     }
 
@@ -239,7 +251,12 @@ impl App {
         self.text("Tech tree", x + 40.0, y + 62.0, 42.0, rgb(0xa92a2c), 0.0);
         let points = self.game.points;
         self.text(&format!("{points} point{}", if points == 1 { "" } else { "s" }), x + 250.0, y + 60.0, 30.0, INK, 0.0);
-        self.text("Clear rounds for more, or buy them", x + 390.0, y + 58.0, 18.0, rgb(0x7d3a35), 0.0);
+        let line = match self.game.progress() {
+            Some((have, need)) => format!("{have} of {need} points spent to reach {}", THE_AGE[self.game.age() + 1]),
+            None => "You are in the last age".into(),
+        };
+        self.text(AGE_NAMES[self.game.age()], x + 392.0, y + 48.0, 22.0, rgb(0xa92a2c), 0.0);
+        self.text(&line, x + 392.0, y + 68.0, 14.5, rgb(0x7d3a35), 0.0);
         let r = Rect::new(x + 730.0, y + 28.0, 260.0, 42.0);
         let price = self.game.point_price();
         let (hit, lift) = self.button(r, GOLD, self.game.can_buy_point());
@@ -334,11 +351,13 @@ impl App {
     fn tech_card(&mut self, t: Tech, r: Rect) {
         let info = &TREE[t as usize];
         let level = self.game.techs.level(t);
+        let early = self.game.techs.too_early(t);
         let missing = self.game.techs.missing(t);
+        let shut = missing.is_some() || early.is_some();
         let (can, maxed) = (self.game.can_research(t), self.game.techs.maxed(t));
         let paper = match () {
             _ if maxed => rgb(0x8fcf9c),
-            _ if missing.is_some() => rgb(0xb9a48e),
+            _ if shut => rgb(0xb9a48e),
             _ if can => mix(rgb(0xfff6df), GOLD, 0.25 + 0.2 * (self.clock * 4.0).sin()),
             _ => rgb(0xf3e2bd),
         };
@@ -346,7 +365,7 @@ impl App {
         rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 9.0, 13.0, INK);
         rrect(r.x, r.y + 4.0, r.w, r.h, 10.0, mix(paper, INK, 0.4));
         rrect(r.x, r.y, r.w, r.h, 10.0, if hot { mix(paper, WHITE, 0.4) } else { paper });
-        let ink = if missing.is_some() { rgb(0x5f463e) } else { INK };
+        let ink = if shut { rgb(0x5f463e) } else { INK };
         self.text(self.game.techs.name(t), r.x + 12.0, r.y + 28.0, 21.0, ink, 0.0);
         let right = r.x + r.w - 12.0;
         if let Some(form) = info.form {
@@ -354,8 +373,8 @@ impl App {
             let age = (level as usize + 1).min(AGES - 1);
             let (us, fx, foot) = (team(Side::Player), right - 30.0, r.y + 104.0);
             match form {
-                Form::Troop(k) => Fig::new(fx - 4.0, foot, 1.0, 72.0 / tall(k)).unit(k, age, us, 0.0, 0.0).draw(0.0, missing.is_some()),
-                Form::Tower(k) => Fig::new(fx, foot, 1.0, 1.05).tower(k, age, us, 0.0).draw(0.0, missing.is_some()),
+                Form::Troop(k) => Fig::new(fx - 4.0, foot, 1.0, 72.0 / tall(k)).unit(k, age, us, 0.0, 0.0).draw(0.0, shut),
+                Form::Tower(k) => Fig::new(fx, foot, 1.0, 1.05).tower(k, age, us, 0.0).draw(0.0, shut),
             }
         } else if level > 0 && info.max != 1 {
             self.text(&format!("Level {level}"), right, r.y + 102.0, 17.0, rgb(0x1c6b52), 1.0);
@@ -368,6 +387,7 @@ impl App {
         let foot = match missing {
             Some(m) => format!("Needs {}", self.game.techs.name(m)),
             None if maxed => "Finished".into(),
+            None if early.is_some() => format!("In {}", THE_AGE[early.unwrap_or(0)]),
             None => {
                 let n = self.game.techs.cost(t);
                 let of = if info.max > 1 && info.form.is_none() { format!(" ({level} of {})", info.max) } else { String::new() };
@@ -381,6 +401,53 @@ impl App {
         }
     }
 
+    /// A new age: the new castle, and what comes with it.
+    pub fn draw_age(&mut self) {
+        self.shade(0.6);
+        let (x, y) = self.sheet(900.0, 560.0);
+        let age = self.game.age();
+        let (colour, _, casino) = CASINOS[age];
+        self.text(&format!("Welcome to {}!", THE_AGE[age]), W / 2.0, y + 84.0, 48.0, rgb(0xa92a2c), 0.5);
+        // The castle in its own window
+        let r = Rect::new(x + 46.0, y + 116.0, 372.0, 320.0);
+        rrect(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0, 10.0, INK);
+        draw_rectangle(r.x, r.y, r.w, r.h, rgb([0xf4c98a, 0xf2dba2, 0xbfe3ee, 0xf3d9b0, 0xc4d3d8, 0x2b2750][age]));
+        draw_rectangle(r.x, r.y + 250.0, r.w, 70.0, rgb([0xe2a356, 0xd2b268, 0x86b552, 0xa9ae58, 0x7fa38c, 0x8579a8][age]));
+        self.fit.clip(Some(r));
+        base(Side::Player, age, r.x + 262.0, r.y + 262.0, 1.15, 0.0, self.clock);
+        let us = team(Side::Player);
+        Fig::new(r.x + 314.0, r.y + 296.0, 1.0, 1.25).unit(Kind::Melee, age, us, 0.0, 0.0).draw(0.0, false);
+        self.fit.clip(None);
+        let sign = Rect::new(r.x + 120.0, r.y + 122.0, 134.0, 38.0);
+        rrect(sign.x - 4.0, sign.y - 4.0, sign.w + 8.0, sign.h + 8.0, 10.0, INK);
+        rrect(sign.x, sign.y, sign.w, sign.h, 7.0, mix(rgb(colour), WHITE, 0.08));
+        bulbs(sign.x + 5.0, sign.y + 5.0, sign.w - 10.0, sign.h - 10.0, 14.0, self.clock, true);
+        self.text("Casino", sign.x + sign.w / 2.0, sign.y + 27.0, 23.0, CREAM, 0.5);
+
+        let rows = [
+            ("A new castle".to_string(), format!("+{} health for your base", num(BASE_HP * 0.2))),
+            (casino.to_string(), format!("The jackpot now pays {} times the bet", num(slots::jackpot(age)))),
+            ("A richer land".to_string(), "10% more steady gold".to_string()),
+            ("New forms to learn".to_string(), "For all nine troops and every tower".to_string()),
+        ];
+        for (i, (head, line)) in rows.iter().enumerate() {
+            let ly = y + 146.0 + i as f32 * 78.0;
+            coin(x + 460.0, ly - 1.0, 13.0);
+            self.text(head, x + 488.0, ly + 6.0, 27.0, rgb(0xa92a2c), 0.0);
+            self.text(line, x + 488.0, ly + 32.0, 19.0, INK, 0.0);
+        }
+        for (i, label) in ["To the tech tree", "Carry on"].iter().enumerate() {
+            let r = Rect::new(W / 2.0 - 252.0 + i as f32 * 262.0, y + 466.0, 242.0, 54.0);
+            let (hit, lift) = self.button(r, [CREAM, RED][i], true);
+            self.text(label, r.x + 121.0, r.y + 36.0 + lift, 27.0, [INK, CREAM][i], 0.5);
+            if hit {
+                self.click = false;
+                self.behind = Screen::Play;
+                self.screen = [Screen::Tech, Screen::Play][i];
+            }
+        }
+    }
+
     pub fn draw_help(&mut self) {
         self.shade(0.55);
         let (x, y) = self.sheet(900.0, 650.0);
@@ -390,7 +457,7 @@ impl App {
             ("Buy troops, place towers", "New troops join in the first rounds. Towers go beside the path, on your side of the wild land."),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
-            ("Grow the tech tree", "Upgrade every troop and tower, and arm your castle with archers, a cannon and boiling oil."),
+            ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),
             ("Keep your base standing", "The run ends when your base has no health left. It heals a little after each round."),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
@@ -407,7 +474,7 @@ impl App {
                     }
                 }
                 3 => symbol(Sym::Coin, sx, ly + 8.0, 0.8, 0),
-                4 => Fig::new(sx, foot, 1.0, 0.95).unit(Kind::Melee, 1, us, 0.0, 0.0).draw(0.0, false),
+                4 => Fig::new(sx, foot, 1.0, 0.95).unit(Kind::Melee, 2, us, 0.0, 0.0).draw(0.0, false),
                 _ => base(Side::Player, 0, sx + 34.0, foot, 0.36, 0.0, self.clock),
             }
             self.text(head, x + 134.0, ly, 26.0, rgb(0xa92a2c), 0.0);

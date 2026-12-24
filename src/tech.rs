@@ -1,7 +1,7 @@
 //! The tech tree: what each tech does, costs and needs.
 //! Every troop and every tower has a track of its own, so no single tech lifts everything.
 
-use crate::units::{class, name, tower_stats, Class, Kind, TowerKind};
+use crate::units::{class, name, tower_stats, Class, Kind, TowerKind, AGES, AGE_POINTS};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Tech {
@@ -153,39 +153,39 @@ pub const PAGES: [(&str, &[(&str, &[Tech])]); 6] = [
 const fn t(tech: Tech, name: &'static str, gives: &'static str, cost: u32, step: u32, max: u32, after: Option<Tech>) -> Info {
     Info { tech, name, gives, cost, step, max, after, form: None }
 }
-/// Two steps up for one troop or tower. Its name is the form it turns into.
+/// A step up for one troop or tower in every age. Its name is the form it turns into.
 const fn up(tech: Tech, form: Form, cost: u32, after: Option<Tech>) -> Info {
-    Info { tech, name: "", gives: "2.4x stronger, costs 3x gold", cost, step: cost + 1, max: 2, after, form: Some(form) }
+    Info { tech, name: "", gives: "1.7x stronger, costs more gold", cost, step: matches!(form, Form::Tower(_)) as u32, max: AGES as u32 - 1, after, form: Some(form) }
 }
 
 /// In the same order as `Tech`.
 pub const TREE: [Info; 56] = [
-    up(Tech::FighterUp, Form::Troop(Kind::Melee), 3, None),
+    up(Tech::FighterUp, Form::Troop(Kind::Melee), 2, None),
     t(Tech::FighterHit, "Sharp blades", "+20% fighter damage", 1, 1, 0, None),
     t(Tech::FighterHide, "Thick hides", "+20% fighter health", 1, 1, 0, Some(Tech::FighterHit)),
     t(Tech::Frenzy, "Frenzy", "Strikes 15% faster", 2, 1, 4, Some(Tech::FighterUp)),
-    up(Tech::ShooterUp, Form::Troop(Kind::Ranged), 3, None),
+    up(Tech::ShooterUp, Form::Troop(Kind::Ranged), 2, None),
     t(Tech::ShooterHit, "Keen eyes", "+20% shooter damage", 1, 1, 0, None),
     t(Tech::ShooterHide, "Padded coats", "+20% shooter health", 1, 1, 0, Some(Tech::ShooterHit)),
     t(Tech::DoubleShot, "Double shot", "15% chance to shoot twice", 2, 1, 4, Some(Tech::ShooterUp)),
-    up(Tech::HeavyUp, Form::Troop(Kind::Heavy), 4, None),
+    up(Tech::HeavyUp, Form::Troop(Kind::Heavy), 3, None),
     t(Tech::HeavyHit, "Heavy blows", "+20% heavy damage", 1, 1, 0, None),
     t(Tech::HeavyHide, "Armour", "+20% heavy health", 1, 1, 0, Some(Tech::HeavyHit)),
     t(Tech::Quake, "Quake", "Its blows reach 30% wider", 2, 1, 3, Some(Tech::HeavyUp)),
     t(Tech::Barracks, "Barracks", "+2 army places", 2, 1, 6, None),
     t(Tech::Drills, "Drills", "15% faster training", 2, 1, 4, Some(Tech::Barracks)),
     t(Tech::Champions, "Champions", "+8% chance of a giant troop", 3, 1, 5, Some(Tech::Drills)),
-    up(Tech::SpearUp, Form::Tower(TowerKind::Spear), 3, None),
+    up(Tech::SpearUp, Form::Tower(TowerKind::Spear), 2, None),
     t(Tech::SpearHit, "Barbed tips", "+20% spear damage", 1, 1, 0, None),
     t(Tech::QuickHands, "Quick hands", "Spears fire 12% faster", 2, 1, 5, Some(Tech::SpearUp)),
-    up(Tech::BoulderUp, Form::Tower(TowerKind::Boulder), 3, None),
+    up(Tech::BoulderUp, Form::Tower(TowerKind::Boulder), 2, None),
     t(Tech::BoulderHit, "Bigger rocks", "+20% boulder damage", 1, 1, 0, None),
     t(Tech::BigBlast, "Big blast", "Boulders hit 20% wider", 2, 1, 4, Some(Tech::BoulderUp)),
     up(Tech::TarUp, Form::Tower(TowerKind::Tar), 2, None),
     t(Tech::TarHit, "Hot brew", "+30% tar damage", 1, 1, 0, None),
     t(Tech::Burning, "Burning tar", "Burns 1% health a second", 2, 1, 4, Some(Tech::TarUp)),
     t(Tech::Storm, "Lightning", "Unlocks the storm tower", 3, 0, 1, None),
-    up(Tech::StormUp, Form::Tower(TowerKind::Storm), 4, Some(Tech::Storm)),
+    up(Tech::StormUp, Form::Tower(TowerKind::Storm), 3, Some(Tech::Storm)),
     t(Tech::StormHit, "High voltage", "+20% storm damage", 1, 1, 0, Some(Tech::Storm)),
     t(Tech::Chain, "Chain lightning", "Lightning jumps 20% wider", 2, 1, 4, Some(Tech::StormUp)),
     t(Tech::Reach, "Long reach", "+8% range for every tower", 2, 2, 5, None),
@@ -204,9 +204,9 @@ pub const TREE: [Info; 56] = [
     t(Tech::ThickShield, "Thick shield", "Takes 8% less damage", 2, 1, 4, Some(Tech::GuardUp)),
     up(Tech::HealerUp, Form::Troop(Kind::Healer), 2, None),
     t(Tech::Herbs, "Strong herbs", "Heals 25% faster", 2, 1, 4, Some(Tech::HealerUp)),
-    up(Tech::BomberUp, Form::Troop(Kind::Bomber), 3, None),
+    up(Tech::BomberUp, Form::Troop(Kind::Bomber), 2, None),
     t(Tech::BigBombs, "Bigger bombs", "Bombs reach 20% wider", 2, 1, 4, Some(Tech::BomberUp)),
-    up(Tech::StrongUp, Form::Troop(Kind::Strong), 3, None),
+    up(Tech::StrongUp, Form::Troop(Kind::Strong), 2, None),
     t(Tech::Crush, "Crushing blow", "10% chance of a triple blow", 2, 1, 4, Some(Tech::StrongUp)),
     up(Tech::RamUp, Form::Troop(Kind::Ram), 2, None),
     t(Tech::IronHead, "Iron head", "Hits bases 25% harder", 2, 1, 4, Some(Tech::RamUp)),
@@ -276,6 +276,21 @@ impl Techs {
         let max = TREE[t as usize].max;
         max > 0 && self.level(t) >= max
     }
+    /// All the points that went into upgrades.
+    pub fn spent(&self) -> u32 {
+        TREE.iter().zip(self.0).map(|(i, l)| i.cost * l + i.step * (l * l.saturating_sub(1) / 2)).sum()
+    }
+    /// The age all this learning has led to. Never behind any single troop or tower.
+    pub fn age(&self) -> usize {
+        let reached = AGE_POINTS.iter().rposition(|p| self.spent() >= *p).unwrap_or(0);
+        let forms = TREE.iter().zip(self.0).filter(|(i, _)| i.form.is_some()).map(|(_, l)| l as usize);
+        forms.max().unwrap_or(0).max(reached).min(AGES - 1)
+    }
+    /// The age that has to come before this next form.
+    pub fn too_early(&self, t: Tech) -> Option<usize> {
+        let next = self.level(t) as usize + 1;
+        (TREE[t as usize].form.is_some() && next < AGES && next > self.age()).then_some(next)
+    }
     /// The tech this one needs first, if it is still missing.
     pub fn missing(&self, t: Tech) -> Option<Tech> {
         TREE[t as usize].after.filter(|a| self.level(*a) == 0)
@@ -283,7 +298,7 @@ impl Techs {
     /// Its name now. For a next form, the form that buying it brings, or the last one.
     pub fn name(&self, t: Tech) -> &'static str {
         let i = &TREE[t as usize];
-        let next = (self.level(t) as usize + 1).min(2);
+        let next = (self.level(t) as usize + 1).min(AGES - 1);
         match i.form {
             Some(Form::Troop(k)) => name(k, next),
             Some(Form::Tower(k)) => tower_stats(k, next).name,
@@ -294,8 +309,17 @@ impl Techs {
     pub fn save(&self) -> String {
         self.0.map(|n| n.to_string()).join(",")
     }
-    /// Reads what `save` wrote, or the shorter list of the first version, where one tech lifted everything.
-    pub fn load(text: &str) -> Option<Techs> {
+    /// Reads what `save` wrote. `old` is for the time of three ages, which are now the first, third and fifth.
+    pub fn load(text: &str, old: bool) -> Option<Techs> {
+        let mut techs = Techs::read(text)?;
+        for i in TREE.iter().filter(|i| i.form.is_some()) {
+            let level = &mut techs.0[i.tech as usize];
+            *level = if old { *level * 2 } else { *level }.min(AGES as u32 - 1);
+        }
+        Some(techs)
+    }
+    /// Also reads the shorter list of the first version, where one tech lifted everything.
+    fn read(text: &str) -> Option<Techs> {
         use Tech::*;
         let list: Vec<u32> = text.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
         let mut techs = Techs::default();
@@ -358,15 +382,28 @@ mod tests {
     }
 
     #[test]
+    fn points_spent_lead_to_the_next_age() {
+        let mut t = Techs::default();
+        assert_eq!((t.age(), t.too_early(Tech::FighterUp)), (0, Some(1)));
+        let mut paid = 0;
+        while t.age() < AGES - 1 {
+            paid += t.cost(Tech::Walls);
+            t.0[Tech::Walls as usize] += 1;
+            assert_eq!(t.spent(), paid);
+        }
+        assert!(paid >= AGE_POINTS[AGES - 1] && t.too_early(Tech::FighterUp).is_none());
+    }
+
+    #[test]
     fn old_saves_keep_what_was_learned() {
-        let t = Techs::load("1,1,3,2,1,0,0,4,1,1,0,0,2,1,0,0,0,1,0,0").unwrap();
-        assert_eq!((t.level(Tech::HeavyUp), t.level(Tech::StormUp), t.level(Tech::ShooterHit)), (2, 2, 3));
+        let t = Techs::load("1,1,3,2,1,0,0,4,1,1,0,0,2,1,0,0,0,1,0,0", true).unwrap();
+        assert_eq!((t.level(Tech::HeavyUp), t.level(Tech::StormUp), t.level(Tech::ShooterHit)), (4, 4, 3));
         assert_eq!((t.level(Tech::TarHit), t.level(Tech::Walls), t.level(Tech::Charm)), (4, 2, 1));
-        assert_eq!(Techs::load(&t.save()), Some(t.clone()));
+        assert_eq!(Techs::load(&t.save(), false), Some(t.clone()));
         // Before the newer troops there were 38 techs.
         let cut = t.save().split(',').take(38).collect::<Vec<_>>().join(",");
-        assert_eq!(Techs::load(&cut), Some(t.clone()));
-        assert_eq!(t.level(Tech::RamUp), 2);
-        assert!(Techs::load("1,2").is_none());
+        assert_eq!(Techs::load(&cut, false), Some(t.clone()));
+        assert!(t.level(Tech::RamUp) == 4 && t.age() >= 4);
+        assert!(Techs::load("1,2", false).is_none());
     }
 }

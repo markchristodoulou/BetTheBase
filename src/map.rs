@@ -61,10 +61,10 @@ pub static WILD: LazyLock<Vec<(Prop, f32, f32, f32)>> = LazyLock::new(|| {
     let mut out: Vec<(Prop, f32, f32, f32)> = vec![];
     // Trees first, then smaller things in the gaps between them.
     for (prop, tries, small, big) in
-        [(Prop::Tree, 900, 15.0, 24.0), (Prop::Rock, 60, 9.0, 14.0), (Prop::Bush, 500, 8.0, 13.0), (Prop::Flowers, 260, 7.0, 9.0)]
+        [(Prop::Tree, 2400, 15.0, 24.0), (Prop::Rock, 120, 9.0, 14.0), (Prop::Bush, 1000, 8.0, 13.0), (Prop::Flowers, 520, 7.0, 9.0)]
     {
         for _ in 0..tries {
-            let y = 34.0 + rand() * 408.0;
+            let y = -420.0 + rand() * 862.0;
             let size = small + (big - small) * rand();
             let (l, r) = (wild_edge(y, -1.0) + size * 0.5, wild_edge(y, 1.0) - size * 0.5);
             let x = l + (r - l) * rand();

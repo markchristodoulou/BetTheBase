@@ -148,20 +148,29 @@ fn base_stats(kind: Kind) -> Stats {
     Stats { name: "", cost, train, hp, dmg, every, range, speed, half }
 }
 
-pub const AGES: usize = 3;
-pub const AGE_NAMES: [&str; AGES] = ["Stone Age", "Middle Ages", "Modern age"];
+pub const AGES: usize = 6;
+pub const AGE_NAMES: [&str; AGES] = ["Stone Age", "Bronze Age", "Middle Ages", "Civil War", "Modern warfare", "Space Age"];
+/// The ages as they read in the middle of a sentence.
+pub const THE_AGE: [&str; AGES] =
+    ["the Stone Age", "the Bronze Age", "the Middle Ages", "the Civil War", "modern warfare", "the Space Age"];
+/// Tech points that have to go into upgrades, all together, to enter each age.
+pub const AGE_POINTS: [u32; AGES] = [0, 6, 16, 30, 48, 70];
 /// What each age multiplies prices and strength by.
-pub const AGE_COST: [f32; AGES] = [1.0, 3.0, 9.0];
-pub const AGE_POWER: [f32; AGES] = [1.0, 2.4, 5.8];
+pub const AGE_COST: [f32; AGES] = [1.0, 1.8, 3.2, 5.6, 9.0, 16.0];
+/// Towers are bought once and stay, so theirs rise faster.
+pub const TOWER_AGE_COST: [f32; AGES] = [1.0, 2.0, 4.0, 8.0, 15.0, 30.0];
+pub const AGE_POWER: [f32; AGES] = [1.0, 1.7, 2.9, 5.0, 8.5, 14.5];
 
-/// The player's troops. `age` is 0 for the Stone Age, 1 for the Middle Ages, 2 for modern.
+/// The player's troops. `age` is a place in `AGE_NAMES`.
 pub fn stats(kind: Kind, age: usize) -> Stats {
     let s = base_stats(kind);
+    // The player's heavies are worth more than the enemy's, to make up for the army places they take.
+    let tough = if class(kind) == Some(Class::Heavy) { 1.25 } else { 1.0 };
     Stats {
         name: name(kind, age),
         cost: s.cost * AGE_COST[age],
-        hp: s.hp * AGE_POWER[age],
-        dmg: s.dmg * AGE_POWER[age],
+        hp: s.hp * tough * AGE_POWER[age],
+        dmg: s.dmg * tough * AGE_POWER[age],
         ..s
     }
 }
@@ -172,15 +181,15 @@ pub fn enemy_stats(kind: Kind) -> Stats {
 
 pub fn name(kind: Kind, age: usize) -> &'static str {
     match kind {
-        Kind::Melee => ["Clubber", "Swordsman", "Trooper"][age],
-        Kind::Ranged => ["Slinger", "Archer", "Rifleman"][age],
-        Kind::Heavy => ["Mammoth", "Knight", "Tank"][age],
-        Kind::Scout => ["Scout", "Rogue", "Commando"][age],
-        Kind::Guard => ["Shield bearer", "Shieldman", "Riot guard"][age],
-        Kind::Healer => ["Herbalist", "Monk", "Medic"][age],
-        Kind::Bomber => ["Fire thrower", "Bombardier", "Rocketeer"][age],
-        Kind::Strong => ["Strongman", "Berserker", "Mech"][age],
-        Kind::Ram => ["Log ram", "Siege ram", "Bulldozer"][age],
+        Kind::Melee => ["Clubber", "Hoplite", "Swordsman", "Foot soldier", "Trooper", "Star trooper"][age],
+        Kind::Ranged => ["Slinger", "Javelin man", "Archer", "Musketman", "Rifleman", "Laser gunner"][age],
+        Kind::Heavy => ["Mammoth", "Chariot", "Knight", "Horseman", "Tank", "Hover tank"][age],
+        Kind::Scout => ["Scout", "Runner", "Rogue", "Courier", "Commando", "Jet scout"][age],
+        Kind::Guard => ["Shield bearer", "Bronze guard", "Shieldman", "Sapper", "Riot guard", "Shield droid"][age],
+        Kind::Healer => ["Herbalist", "Priest", "Monk", "Field nurse", "Medic", "Nano medic"][age],
+        Kind::Bomber => ["Fire thrower", "Oil thrower", "Bombardier", "Grenadier", "Rocketeer", "Plasma gunner"][age],
+        Kind::Strong => ["Strongman", "Gladiator", "Berserker", "Sergeant", "Mech", "Titan"][age],
+        Kind::Ram => ["Log ram", "Bronze ram", "Siege ram", "Steam ram", "Bulldozer", "Gravity ram"][age],
         Kind::Runner => "Raider",
         Kind::Brute => "Shield brute",
         Kind::Shaman => "Shaman",
@@ -249,14 +258,14 @@ pub struct TowerStats {
 
 pub fn tower_stats(kind: TowerKind, level: usize) -> TowerStats {
     let (name, cost, dmg, every, range, splash, slow, hits_air) = match kind {
-        TowerKind::Spear => (["Spear hut", "Crossbow", "Turret"][level], 60.0, 11.0, 0.6, 125.0, 0.0, 0.0, true),
-        TowerKind::Boulder => (["Boulder", "Cannon", "Mortar"][level], 110.0, 28.0, 1.8, 145.0, 48.0, 0.0, false),
-        TowerKind::Tar => (["Tar pot", "Hot oil", "Napalm"][level], 80.0, 6.0, 1.1, 110.0, 44.0, 1.8, false),
-        TowerKind::Storm => (["Storm pole", "Storm rod", "Tesla coil"][level], 150.0, 20.0, 1.1, 130.0, 60.0, 0.0, true),
+        TowerKind::Spear => (["Spear hut", "Javelin post", "Crossbow", "Gatling gun", "Turret", "Laser tower"][level], 60.0, 11.0, 0.6, 125.0, 0.0, 0.0, true),
+        TowerKind::Boulder => (["Boulder", "Catapult", "Cannon", "Howitzer", "Mortar", "Plasma gun"][level], 110.0, 28.0, 1.8, 145.0, 48.0, 0.0, false),
+        TowerKind::Tar => (["Tar pot", "Oil jars", "Hot oil", "Steam jet", "Napalm", "Freeze ray"][level], 80.0, 6.0, 1.1, 110.0, 44.0, 1.8, false),
+        TowerKind::Storm => (["Storm pole", "Bronze mast", "Storm rod", "Telegraph", "Tesla coil", "Ion spire"][level], 150.0, 20.0, 1.1, 130.0, 60.0, 0.0, true),
     };
     TowerStats {
         name,
-        cost: cost * AGE_COST[level],
+        cost: cost * TOWER_AGE_COST[level],
         dmg: dmg * AGE_POWER[level],
         every,
         range,

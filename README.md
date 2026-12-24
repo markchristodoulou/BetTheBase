@@ -2,6 +2,8 @@
 
 A war game with a winding path, towers and a casino in your base.
 It mixes Age of War, Bloons Tower Defense, slots, blackjack, baccarat and roulette.
+There are six ages: Stone, Bronze, Middle Ages, Civil War, Modern warfare and Space.
+Points spent in the tech tree add up to the next age, which brings a new castle, a better casino and new forms to learn.
 Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop and tower.
 All gold is in-game only.
 
@@ -22,7 +24,7 @@ There are nine troops, three of each type, and a new one joins in each of rounds
 - Shooters: slinger (long reach), herbalist (heals), fire thrower (hits groups).
 - Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), log ram (breaks bases, 2 places).
 
-Every troop has its own three forms and a skill in the tech tree.
+Every troop has its own six forms, one for each age, and a skill in the tech tree.
 Between rounds, the minus on a troop card sends one home for a little gold.
 
 ## Castle defences
@@ -40,7 +42,7 @@ Click a tower to upgrade or sell it.
 - C: change casino game. Space: spin or deal. O: odds.
 - Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
 - Blackjack: H hit, S stand, D double. Baccarat and roulette: A changes what you bet on.
-- P: pause. M: mute.
+- P: pause. M: mute. F11: full screen on or off.
 
 ## Where things are
 
