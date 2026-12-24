@@ -6,7 +6,7 @@ use crate::units::{base_cost, class, Class, Kind, CLASSES, ENEMIES};
 pub fn power(r: u32) -> f32 {
     GROWTH.powi(r as i32 - 1)
 }
-const GROWTH: f32 = 1.038;
+const GROWTH: f32 = 1.029;
 /// Gold for a kill compared with round 1.
 pub fn wealth(r: u32) -> f32 {
     1.016f32.powi(r as i32 - 1)
@@ -17,9 +17,13 @@ pub const SPLIT: f32 = 5.4;
 pub fn haste(r: u32) -> f32 {
     (1.0 + 0.004 * (r - 1) as f32).min(2.0)
 }
+/// How many Warlords come in round `r`.
+fn warlords(r: u32) -> u32 {
+    if r % 10 == 0 { (1 + r / 60).min(4) } else { 0 }
+}
 /// Part of its full strength that a Warlord has in round `r`. The first ones are still young.
 pub fn boss(r: u32) -> f32 {
-    (0.3 + r as f32 / 120.0).min(1.0)
+    (0.3 + r as f32 / 120.0).min(1.0) / (warlords(r) as f32).sqrt()
 }
 /// Which age round `r`'s enemies dress in.
 pub fn look(r: u32) -> usize {
@@ -43,6 +47,7 @@ pub fn unlocks(kind: Kind) -> u32 {
         Kind::Balloon => 26,
         Kind::Boss => 10,
         Kind::Shaman => 34,
+        Kind::Wrecker => 15,
         _ => u32::MAX,
     }
 }
@@ -61,17 +66,23 @@ pub fn joins(kind: Kind) -> u32 {
 pub fn class_of(kind: Kind, r: u32) -> Option<Class> {
     class(kind).or(Some(CLASSES[(r / 10) as usize % 3]))
 }
+/// The rounds in which the enemy castle gets its archers, its cannon and its boiling oil.
+pub const ARMED: [u32; 3] = [1, 12, 25];
+/// How hard the enemy castle's weapons hit in round `r`, compared with round 1. A little more every round.
+pub fn siege(r: u32) -> f32 {
+    power(r) * (1.0 + 0.006 * (r - 1) as f32)
+}
 /// Health of the enemy base in round `r`.
 pub fn gate(r: u32) -> f32 {
-    450.0 * power(r) * (1.0 + 0.008 * (r - 1) as f32)
+    320.0 * power(r) * (1.0 + 0.008 * (r - 1) as f32)
 }
 
 /// The enemies of round `r` in marching order.
 pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
     let mut out = vec![];
     let mut budget = 45.0 + 4.6 * r as f32;
-    if r % 10 == 0 {
-        out.extend(std::iter::repeat_n(Kind::Boss, (1 + r / 60).min(4) as usize));
+    if warlords(r) > 0 {
+        out.extend(std::iter::repeat_n(Kind::Boss, warlords(r) as usize));
         budget *= 0.6;
     }
     // A new enemy gets a round to show off in.
@@ -81,7 +92,14 @@ pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
             budget -= base_cost(new);
         }
     }
-    let known: Vec<Kind> = ENEMIES.into_iter().filter(|k| unlocks(*k) <= r && *k != Kind::Boss).collect();
+    let known: Vec<Kind> = ENEMIES.into_iter().filter(|k| unlocks(*k) <= r && !matches!(k, Kind::Boss | Kind::Wrecker)).collect();
+    // Wreckers come in ones and twos, and not every time.
+    if r > unlocks(Kind::Wrecker) && rand() < 0.5 {
+        for _ in 0..(1 + r / 35).min(4) {
+            out.push(Kind::Wrecker);
+            budget -= base_cost(Kind::Wrecker);
+        }
+    }
     // Each round leans on two or three kinds, so rounds feel different from each other.
     // The first ones always include clubbers. Later any type can lead, so the best answer changes.
     let mut team = if r < 9 { vec![Kind::Melee] } else { vec![] };
@@ -105,16 +123,18 @@ pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
 
 /// Seconds between enemies.
 pub fn gap(r: u32, count: usize) -> f32 {
-    ((4.0 + r as f32 * 0.14).min(24.0) / count.max(1) as f32).clamp(0.3, 1.6)
+    ((4.0 + r as f32 * 0.12).min(18.0) / count.max(1) as f32).clamp(0.3, 1.6)
 }
 
+/// All gold from rounds, kills and mints is multiplied by this.
+pub const INCOME: f32 = 0.9;
 /// Tech points for clearing round `r`. Boss rounds pay more.
 pub fn points(r: u32) -> u32 {
     if r % 10 == 0 { 3 } else { 1 }
 }
 /// Gold for clearing round `r`. Together with the bounties this is all there is, apart from the casino.
 pub fn purse(r: u32) -> f32 {
-    ((34.0 + 1.0 * r as f32) * wealth(r)).round()
+    (INCOME * (34.0 + r as f32) * wealth(r)).round()
 }
 
 #[cfg(test)]

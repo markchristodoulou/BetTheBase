@@ -65,8 +65,8 @@ impl Fig {
         Fig { at: vec2(x, y), dir, s, parts: vec![] }
     }
     /// A small figure with a beam under it, for things that hang on the castle wall.
-    pub fn beam(x: f32, y: f32) -> Fig {
-        let mut f = Fig::new(x, y, 1.0, 0.5);
+    pub fn beam(x: f32, y: f32, dir: f32) -> Fig {
+        let mut f = Fig::new(x, y, dir, 0.5);
         f.cap((-26.0, -3.0), (16.0, -3.0), 3.5, WOOD);
         f.cap((-24.0, -20.0), (4.0, -4.0), 2.5, WOOD);
         f
@@ -513,6 +513,29 @@ impl Fig {
         self.dot(17.0 + push, 29.0, 5.0, cloth);
         self.dot(17.0 + push, 29.0, 2.0, GOLD);
     }
+    /// A builder gone bad, with a hammer as big as he is.
+    fn wrecker(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
+        let head = [STONE, BRONZE, STEEL, GUNMETAL, STEEL, glow(cloth)][age];
+        self.legs(walk, rgb(0x5a4a3c));
+        self.cap((0.0, 19.0), (0.0, 30.0), 9.5, rgb(0xd98a22));
+        self.cap((-7.0, 34.0), (-3.0, 17.0), 1.7, cloth);
+        self.cap((7.0, 34.0), (6.0, 17.0), 1.7, cloth);
+        self.cap((-9.0, 17.0), (9.0, 17.0), 2.6, WOOD);
+        self.face(2.0, 45.0, SKIN);
+        self.cap((-2.0, 38.0), (7.0, 38.0), 2.6, HAIR);
+        self.eye(7.5, 46.0);
+        // A yellow helmet
+        self.cap((-3.0, 53.0), (6.0, 53.0), 6.0, GOLD);
+        self.cap((-8.0, 50.5), (15.0, 50.5), 1.8, GOLD);
+        // The hammer goes from over the shoulder down to the ground
+        let a = 2.1 - 1.9 * (1.0 - (swing - 0.4).abs() * 1.7).max(0.0) * if swing > 0.0 { 1.0 } else { 0.0 };
+        let (c, s) = (a.cos(), a.sin());
+        let (hx, hy) = (9.0, 28.0);
+        let end = (hx + 30.0 * c, hy + 30.0 * s);
+        self.cap((hx - 6.0 * c, hy - 6.0 * s), end, 1.9, WOOD);
+        self.cap((end.0 - 8.0 * s, end.1 + 8.0 * c), (end.0 + 8.0 * s, end.1 - 8.0 * c), 6.0, head);
+        self.cap((3.0, 30.0), (hx, hy), 3.2, SKIN);
+    }
     fn shaman(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         self.legs(walk, SKIN);
         self.poly(&[(-11.0, 8.0), (11.0, 8.0), (7.0, 35.0), (-6.0, 35.0)], [rgb(0x5a3a7a), rgb(0x8a4a34), rgb(0x5a3a7a), DARK, rgb(0x4b5a48), GUNMETAL][age]);
@@ -755,6 +778,7 @@ impl Fig {
             Kind::Shaman => self.shaman(age, cloth, walk, swing),
             Kind::Balloon => self.balloon(age, cloth, walk, swing),
             Kind::Boss => self.boss(age, cloth, walk, swing),
+            Kind::Wrecker => self.wrecker(age, cloth, walk, swing),
         }
         self
     }
@@ -939,6 +963,113 @@ impl Fig {
                 self.cap((8.0, 52.0), (11.0, 51.0), 1.3, WHITE);
                 self.cap((5.0, 30.0), (19.0, 29.0 + up), 4.6, SUIT);
                 self.dot(20.0, 29.0 + up, 4.0, GUNMETAL);
+            }
+            Hero::Gilgamesh => {
+                let skin = rgb(0xc98a55);
+                self.legs(0.0, skin);
+                self.poly(&[(-11.0, 9.0), (11.0, 9.0), (8.0, 24.0), (-8.0, 24.0)], rgb(0xb5603a));
+                for x in [-7.0, 0.0, 7.0] {
+                    self.cap((x, 9.0), (x, 6.0), 1.5, gold);
+                }
+                self.cap((-1.0, 24.0), (1.0, 32.0), 10.0, skin);
+                self.cap((-9.0, 35.0), (8.0, 20.0), 2.6, cloth);
+                self.face(2.0, 47.0, skin);
+                // The long curled beard of a king of Uruk, and his horned crown
+                self.poly(&[(-4.0, 45.0), (12.0, 45.0), (11.0, 28.0), (4.0, 24.0), (-2.0, 30.0)], INK);
+                for y in [31.0, 36.0] {
+                    self.cap((0.0, y), (9.0, y), 0.8, rgb(0x5a4a55));
+                }
+                self.eye(7.5, 49.0);
+                self.poly(&[(-8.0, 53.0), (11.0, 53.0), (9.0, 66.0), (-6.0, 66.0)], gold);
+                self.cap((-9.0, 56.0), (-14.0, 65.0), 1.9, BONE);
+                self.cap((12.0, 56.0), (17.0, 65.0), 1.9, BONE);
+                // A mace with a round head
+                self.cap((17.0, 14.0 + up), (21.0, 40.0 + up), 1.9, WOOD);
+                self.dot(22.0, 45.0 + up, 6.0, BRONZE);
+                self.cap((6.0, 31.0), (18.0, 24.0 + up), 3.8, skin);
+            }
+            Hero::Leonidas => {
+                // The red cloak
+                self.poly(&[(-20.0, 5.0), (-3.0, 7.0), (4.0, 34.0), (-7.0, 35.0)], rgb(0xb3282a));
+                self.legs(0.0, SKIN);
+                self.poly(&[(-9.0, 11.0), (9.0, 11.0), (7.0, 23.0), (-7.0, 23.0)], rgb(0x7a4a2c));
+                self.cap((0.0, 24.0), (0.0, 30.0), 8.5, SKIN);
+                self.face(2.0, 44.0, SKIN);
+                self.poly(&[(0.0, 41.0), (11.0, 41.0), (8.0, 31.0), (3.0, 32.0)], INK);
+                self.eye(8.0, 44.5);
+                self.poly(&[(-8.0, 37.0), (-8.0, 50.0), (0.0, 56.0), (9.0, 52.0), (11.0, 47.0), (0.0, 47.0), (-2.0, 37.0)], BRONZE);
+                self.cap((8.0, 58.0), (-4.0, 60.0), 3.4, rgb(0xb3282a));
+                self.cap((-4.0, 60.0), (-14.0, 48.0), 3.4, rgb(0xb3282a));
+                // Spear and round shield
+                self.cap((-12.0, 34.0 + up), (36.0, 40.0 + up), 1.6, WOOD);
+                self.poly(&[(35.0, 43.5 + up), (46.0, 41.0 + up), (35.0, 37.0 + up)], STEEL);
+                self.dot(14.0, 21.0, 12.0, BRONZE);
+                self.dot(14.0, 21.0, 8.5, cloth);
+                self.cap((10.0, 16.0), (14.0, 27.0), 1.3, CREAM);
+                self.cap((14.0, 27.0), (18.0, 16.0), 1.3, CREAM);
+            }
+            Hero::Leonardo => {
+                let robe = rgb(0x8a3a52);
+                self.poly(&[(-12.0, 3.0), (12.0, 3.0), (8.0, 34.0), (-7.0, 34.0)], robe);
+                self.cap((0.0, 5.0), (1.0, 30.0), 1.5, gold);
+                self.cap((-8.0, 19.0), (9.0, 19.0), 1.8, cloth);
+                let grey = rgb(0xd9d3cb);
+                self.cap((-7.0, 34.0), (-6.0, 48.0), 4.6, grey);
+                self.face(2.0, 45.0, SKIN);
+                self.poly(&[(-3.0, 42.0), (12.0, 42.0), (9.0, 27.0), (3.0, 23.0), (-2.0, 30.0)], grey);
+                self.eye(7.5, 46.0);
+                self.cap((-6.0, 54.0), (6.0, 54.0), 5.0, rgb(0x5a2438));
+                self.cap((-9.0, 52.0), (11.0, 51.0), 2.2, rgb(0x5a2438));
+                // The flying screw he drew
+                self.cap((24.0, 22.0 + up), (24.0, 48.0 + up), 1.5, WOOD);
+                self.cap((15.0, 22.0 + up), (33.0, 22.0 + up), 1.7, WOOD);
+                for (y, w) in [(32.0, 12.0), (40.0, 9.0), (47.0, 5.0)] {
+                    self.poly(&[(24.0 - w, y + up), (24.0 + w, y + 3.0 + up), (24.0, y - 3.0 + up)], CREAM);
+                }
+                self.cap((5.0, 29.0), (18.0, 22.0 + up), 3.4, robe);
+            }
+            Hero::Napoleon => {
+                let navy = rgb(0x2c3a66);
+                self.legs(0.0, INK);
+                self.cap((-3.0, 16.0), (4.0, 16.0), 5.0, CREAM);
+                self.poly(&[(-15.0, 8.0), (-3.0, 12.0), (-1.0, 34.0), (-8.0, 34.0)], rgb(0x7d8288));
+                self.cap((0.0, 22.0), (0.0, 29.0), 8.5, navy);
+                self.poly(&[(1.0, 17.0), (8.0, 19.0), (7.0, 35.0), (2.0, 35.0)], CREAM);
+                self.dot(-6.0, 33.0, 2.8, gold);
+                self.face(2.0, 43.0, SKIN);
+                self.cap((-5.0, 47.0), (-4.0, 42.0), 2.4, HAIR);
+                self.eye(7.5, 43.0);
+                // The hat, worn sideways, and a hand in the waistcoat
+                self.poly(&[(-17.0, 49.0), (21.0, 49.0), (13.0, 58.0), (2.0, 64.0), (-9.0, 58.0)], INK);
+                self.dot(5.0, 56.0, 3.0, cloth);
+                self.dot(5.0, 56.0, 1.3, CREAM);
+                self.cap((-3.0, 28.0), (4.0, 22.0), 2.8, navy);
+                self.cap((5.0, 29.0), (16.0, 28.0 + up), 3.0, navy);
+                self.cap((16.0, 28.0 + up), (36.0, 40.0 + up), 1.6, STEEL);
+                self.cap((14.0, 31.0 + up), (19.0, 26.0 + up), 1.6, gold);
+            }
+            Hero::Roosevelt => {
+                let khaki = rgb(0xb89a5e);
+                self.legs(0.0, khaki);
+                for x in [-4.0, 4.0] {
+                    self.cap((x, 3.0), (x, 9.0), 3.9, HAIR);
+                }
+                self.cap((0.0, 19.0), (0.0, 30.0), 10.0, khaki);
+                self.cap((-9.0, 19.0), (9.0, 19.0), 2.0, HAIR);
+                self.poly(&[(1.0, 37.0), (10.0, 35.0), (5.0, 28.0)], cloth);
+                self.face(2.0, 45.0, SKIN);
+                // Glasses, moustache and the Rough Riders' hat
+                self.dot(8.0, 46.5, 3.2, gold);
+                self.dot(8.0, 46.5, 2.0, WHITE);
+                self.eye(8.5, 46.5);
+                self.cap((3.0, 40.0), (12.0, 40.0), 2.3, HAIR);
+                self.cap((-13.0, 52.0), (17.0, 52.0), 2.2, rgb(0x9a7c48));
+                self.poly(&[(-7.0, 53.0), (10.0, 53.0), (8.0, 64.0), (1.0, 62.0), (-5.0, 64.0)], rgb(0x9a7c48));
+                self.cap((-7.0, 55.0), (10.0, 55.0), 1.4, HAIR);
+                // Speak softly and carry a big stick
+                self.cap((14.0, 10.0 + up), (25.0, 46.0 + up), 3.6, WOOD);
+                self.dot(26.0, 49.0 + up, 5.0, WOOD);
+                self.cap((6.0, 30.0), (17.0, 22.0 + up), 3.6, khaki);
             }
         }
         self
@@ -1427,7 +1558,8 @@ impl Fig {
                     self.dot(x + kick * 6.0, y, 2.6, WHITE);
                 }
             }
-            (TowerKind::Storm, _) => {
+            // Storm towers. The helpers have pictures of their own.
+            _ => {
                 let spark = rgb(0x8fe3ff);
                 let pole = [BRONZE, WOOD, SUIT][a];
                 self.cap((0.0, 11.0), (0.0, 50.0), 3.4, pole);
@@ -1457,9 +1589,64 @@ impl Fig {
         }
     }
 
+    /// Towers that only help. They keep their shape and are rebuilt from the stuff of each age.
+    fn helper(&mut self, kind: TowerKind, age: usize, cloth: Color) {
+        let stuff = [WOOD, rgb(0xd9b27c), rgb(0xa9a39a), rgb(0xa8573c), rgb(0x8f929c), SUIT][age];
+        let metal = [STONE, BRONZE, STEEL, GUNMETAL, STEEL, glow(cloth)][age];
+        self.poly(&[(-19.0, 0.0), (19.0, 0.0), (16.0, 8.0), (-16.0, 8.0)], mix(stuff, INK, 0.2));
+        match kind {
+            TowerKind::Forge => {
+                // A chimney over a fire, and an anvil with a hammer on it
+                self.poly(&[(-17.0, 8.0), (0.0, 8.0), (-2.0, 32.0), (-15.0, 32.0)], stuff);
+                self.poly(&[(-14.0, 30.0), (-5.0, 30.0), (-6.0, 52.0), (-13.0, 52.0)], stuff);
+                self.cap((-14.0, 52.0), (-5.0, 52.0), 2.2, cloth);
+                let fire = if age == 5 { glow(cloth) } else { rgb(0xf0802c) };
+                self.poly(&[(-13.0, 10.0), (-4.0, 10.0), (-5.0, 18.0), (-8.5, 25.0), (-12.0, 18.0)], fire);
+                self.dot(-8.5, 13.5, 2.5, GOLD);
+                self.poly(&[(6.0, 8.0), (15.0, 8.0), (13.0, 16.0), (18.0, 22.0), (1.0, 22.0), (8.0, 16.0)], metal);
+                self.cap((9.0, 28.0), (19.0, 42.0), 1.7, WOOD);
+                self.cap((5.0, 31.0), (13.0, 25.5), 3.6, metal);
+            }
+            TowerKind::Drum => {
+                // A flag over a drum
+                self.cap((-13.0, 8.0), (-13.0, 66.0), 1.9, if age > 3 { metal } else { WOOD });
+                self.poly(&[(-12.0, 65.0), (17.0, 60.0), (10.0, 53.0), (17.0, 45.0), (-12.0, 42.0)], cloth);
+                self.dot(-1.0, 54.0, 4.4, GOLD);
+                self.poly(&[(-7.0, 9.0), (17.0, 9.0), (18.0, 28.0), (-8.0, 28.0)], stuff);
+                for x in [-4.0, 4.0, 12.0] {
+                    self.cap((x, 11.0), (x + 3.0, 26.0), 0.9, metal);
+                }
+                self.cap((-7.0, 29.0), (17.0, 29.0), 3.0, CREAM);
+                self.cap((-7.0, 9.0), (17.0, 9.0), 2.0, metal);
+                self.cap((2.0, 33.0), (13.0, 41.0), 1.4, WOOD);
+                self.dot(1.0, 32.5, 2.6, metal);
+            }
+            _ => {
+                // A little shop under an awning, with gold in the window
+                self.poly(&[(-15.0, 8.0), (15.0, 8.0), (15.0, 34.0), (-15.0, 34.0)], stuff);
+                self.poly(&[(-10.0, 11.0), (10.0, 11.0), (10.0, 25.0), (-10.0, 25.0)], INK);
+                for (x, y) in [(-5.0, 14.0), (0.0, 14.0), (5.0, 14.0), (-2.5, 19.0), (2.5, 19.0)] {
+                    self.dot(x, y, 2.6, GOLD);
+                }
+                for i in 0..4 {
+                    let x = -18.0 + i as f32 * 9.0;
+                    self.poly(&[(x, 29.0), (x + 9.0, 29.0), (x * 0.8 + 7.0, 39.0), (x * 0.8, 39.0)], if i % 2 == 0 { cloth } else { CREAM });
+                }
+                self.cap((0.0, 39.0), (0.0, 45.0), 1.6, metal);
+                self.dot(0.0, 52.0, 9.0, GOLD);
+                self.dot(0.0, 52.0, 5.5, BRASS);
+                self.poly(&[(0.0, 56.0), (3.0, 52.0), (0.0, 48.0), (-3.0, 52.0)], GOLD);
+            }
+        }
+    }
+
     /// `kick` is 1 just after firing.
     pub fn tower(mut self, kind: TowerKind, level: usize, cloth: Color, kick: f32) -> Fig {
         let wall = rgb(0xa9a39a);
+        if sim::helps(kind) {
+            self.helper(kind, level, cloth);
+            return self;
+        }
         if level % 2 == 1 {
             self.later_tower(kind, level / 2, cloth, kick);
             return self;
@@ -1549,7 +1736,8 @@ impl Fig {
                 self.dot(-4.0, 36.0 + kick * 8.0, 4.0, brew);
                 self.dot(6.0, 35.0 + kick * 12.0, 3.0, brew);
             }
-            (TowerKind::Storm, _) => {
+            // Storm towers. The helpers have pictures of their own.
+            _ => {
                 let spark = rgb(0x8fe3ff);
                 let (foot, pole) = [(STONE, WOOD), (wall, STEEL), (rgb(0x5d5864), rgb(0xc9803a))][level];
                 self.poly(&[(-16.0, 0.0), (16.0, 0.0), (9.0, 14.0), (-9.0, 14.0)], foot);
@@ -1762,19 +1950,21 @@ fn suit(kind: u8, x: f32, y: f32, s: f32, c: Color) {
 pub const CARD_W: f32 = 62.0;
 pub const CARD_H: f32 = 86.0;
 /// A playing card without its rank, which the caller writes. Returns the ink colour to use.
-pub fn card(x: f32, y: f32, kind: u8, face_up: bool) -> Color {
-    rrect(x - 2.0, y - 2.0, CARD_W + 4.0, CARD_H + 4.0, 9.0, INK);
-    rrect(x, y, CARD_W, CARD_H, 7.0, if face_up { rgb(0xfffaf0) } else { CREAM });
+/// `s` is its size: 1 on the small table.
+pub fn card(x: f32, y: f32, s: f32, kind: u8, face_up: bool) -> Color {
+    let (w, h) = (CARD_W * s, CARD_H * s);
+    rrect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, 7.0 * s + 2.0, INK);
+    rrect(x, y, w, h, 7.0 * s, if face_up { rgb(0xfffaf0) } else { CREAM });
     if !face_up {
-        rrect(x + 5.0, y + 5.0, CARD_W - 10.0, CARD_H - 10.0, 4.0, RED);
+        rrect(x + 5.0 * s, y + 5.0 * s, w - 10.0 * s, h - 10.0 * s, 4.0 * s, RED);
         for i in 0..3 {
-            suit(2, x + CARD_W / 2.0, y + 21.0 + i as f32 * 22.0, 9.0, GOLD);
+            suit(2, x + w / 2.0, y + (21.0 + i as f32 * 22.0) * s, 9.0 * s, GOLD);
         }
         return INK;
     }
     let c = if kind == 1 || kind == 2 { rgb(0xc4261d) } else { INK };
-    suit(kind, x + 15.0, y + 42.0, 8.0, c);
-    suit(kind, x + CARD_W - 22.0, y + CARD_H - 24.0, 15.0, c);
+    suit(kind, x + 15.0 * s, y + 42.0 * s, 8.0 * s, c);
+    suit(kind, x + w - 22.0 * s, y + h - 24.0 * s, 15.0 * s, c);
     c
 }
 

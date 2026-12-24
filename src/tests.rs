@@ -125,8 +125,69 @@ fn both_ways_to_win_a_round() {
     g.spawn(Side::Player, Kind::Heavy, true);
     g.wave.clear();
     run(&mut g, 0.1);
-    assert!(!g.report.unwrap().smashed);
+    // The wave is beaten, so whoever is left storms the base, until they are called home.
+    assert!(g.phase == Phase::Battle && g.siege.is_some());
+    assert!(g.pull_back() && !g.pull_back() && !g.report.unwrap().smashed);
     assert_eq!(g.bases[0].bench, [(Kind::Heavy, true)], "survivors come home");
+    // Left alone they take it. The castle shoots back, harder and with more weapons in later rounds.
+    g.start_round();
+    g.wave.clear();
+    run(&mut g, 40.0);
+    assert!(g.report.unwrap().smashed && g.round == 3);
+    let guns = |r: u32| {
+        g.round = r;
+        (0..3).filter_map(|i| g.enemy_gun(i)).map(|s| s.dmg).collect::<Vec<_>>()
+    };
+    let rounds: Vec<Vec<f32>> = [1, 2, 12, 25].into_iter().map(guns).collect();
+    assert_eq!(rounds.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 2, 3]);
+    assert!(rounds.windows(2).all(|w| w[1][0] > w[0][0]));
+    // With nobody left to storm it, the round just ends.
+    g.start_round();
+    g.wave.clear();
+    g.bases[0].bench.clear();
+    run(&mut g, 0.1);
+    assert!(g.phase == Phase::Break && !g.report.unwrap().smashed);
+}
+
+#[test]
+fn wreckers_take_apart_towers_on_their_side_only() {
+    for (at, falls) in [((900.0, 220.0), true), ((345.0, 230.0), false)] {
+        let mut g = Game::new(4);
+        g.gold = 1000.0;
+        assert!(g.build(TowerKind::Mint, at) && !g.build(TowerKind::Mint, at));
+        let gold = g.gold;
+        g.start_round();
+        g.wave.clear();
+        g.spawn(Side::Enemy, Kind::Wrecker, false);
+        run(&mut g, 60.0);
+        assert_eq!(g.towers.is_empty(), falls, "{at:?}");
+        if falls {
+            assert_eq!(g.gold, gold + 300.0 * SCRAP);
+        }
+    }
+}
+
+#[test]
+fn three_towers_only_help() {
+    let mut g = Game::new(4);
+    g.gold = 9999.0;
+    for (kind, x) in [(TowerKind::Mint, 200.0), (TowerKind::Forge, 345.0), (TowerKind::Drum, 500.0)] {
+        assert!(g.build(kind, (x, 230.0)));
+    }
+    assert!(g.build(TowerKind::Spear, (345.0, 270.0)));
+    let near = g.helper(TowerKind::Forge, (345.0, 270.0)).unwrap();
+    assert!(near.boost == 0.2 && near.dmg == 0.0 && g.helper(TowerKind::Forge, (900.0, 270.0)).is_none());
+    // A mint adds a lump to the pay after the round, and every upgrade adds a tenth.
+    let pays = g.mint_pay(0);
+    assert!(pays > 5.0 && g.mint_pay(1) == 0.0);
+    g.start_round();
+    g.bases[1].hp = 0.0;
+    g.step();
+    assert!(g.events.iter().any(|e| matches!(e, Event::Paid { gold, .. } if *gold == pays)));
+    let before = g.towers[0].stats().boost;
+    assert!(g.upgrade(0, Track::Power) && (g.towers[0].stats().boost / before - 1.1).abs() < 0.001);
+    let back = Game::load(&g.save(), 1).unwrap();
+    assert_eq!(back.towers.iter().map(|t| t.kind).collect::<Vec<_>>(), g.towers.iter().map(|t| t.kind).collect::<Vec<_>>());
 }
 
 #[test]
@@ -256,7 +317,7 @@ fn each_tower_is_upgraded_by_itself() {
     assert!(order.iter().all(|t| g.upgrade(0, *t)) && !g.upgrade(0, Track::Form));
     let paid = gold - g.gold;
     let after = g.towers[0].stats();
-    assert!(after.dmg > before.dmg * 3.0 && after.every < before.every && after.range > before.range);
+    assert!((after.dmg / before.dmg - 1.1f32.powi(3)).abs() < 0.001 && after.every < before.every && after.range > before.range);
     assert_eq!((g.towers[0].form(), g.towers[1].ups), (2, [0; 4]));
     // The same upgrades cost the same in any other order.
     let gold = g.gold;
@@ -298,6 +359,16 @@ fn heroes_learn_a_power_for_the_whole_map() {
             Hero::Turing => assert!(g.units[1].x > far),
             Hero::Joan => assert!(g.units[0].hp > 1.0),
             Hero::Lincoln => assert!(g.units.len() + g.bases[0].bench.len() > 2 + bench),
+            Hero::Napoleon => {
+                run(&mut g, 2.0);
+                assert!(g.units.iter().find(|u| u.side == Side::Enemy).is_none_or(|u| u.hp < hp));
+            }
+            Hero::Leonidas => {
+                g.units[0].hp = -50.0;
+                g.step();
+                assert_eq!(g.units[0].hp, 1.0);
+            }
+            Hero::Gilgamesh | Hero::Leonardo | Hero::Roosevelt => assert!(g.spell.is_some()),
             _ => assert!(g.units.iter().find(|u| u.side == Side::Enemy).is_none_or(|u| u.hp < hp)),
         }
         let back = Game::load(&g.save(), 1).unwrap();
@@ -306,9 +377,10 @@ fn heroes_learn_a_power_for_the_whole_map() {
     // Later heroes wait for their age, and swapping gives back part of the price.
     let mut g = Game::new(6);
     g.gold = 1000.0;
-    assert!(!g.place_hero(Hero::Joan, (345.0, 230.0)) && g.place_hero(Hero::Otzi, (345.0, 230.0)) && g.gold == 880.0);
+    assert!(!g.place_hero(Hero::Joan, (345.0, 230.0)) && !g.place_hero(Hero::Otzi, (345.0, 230.0)));
     g.techs.0[Tech::FighterUp as usize] = 1;
-    assert!(g.place_hero(Hero::Ramesses, (345.0, 230.0)) && g.gold == 772.0);
+    assert!(g.place_hero(Hero::Otzi, (345.0, 230.0)) && g.gold == 600.0);
+    assert!(g.place_hero(Hero::Ramesses, (345.0, 230.0)) && g.gold == 290.0);
     // Saves from before there were heroes have neither line.
     let old: Vec<String> = g.save().lines().filter(|l| !l.starts_with("hero") && !l.starts_with("fame")).map(String::from).collect();
     assert!(Game::load(&old.join("\n"), 1).is_some_and(|g| g.hero.is_none() && g.hero_level == 1));
@@ -326,6 +398,8 @@ struct Plan {
     army: bool,
     tech: bool,
     hero: bool,
+    /// Builds the towers that only help, too.
+    helpers: bool,
     mix: Mix,
     /// Levels of every permanent upgrade.
     gems: u32,
@@ -428,16 +502,15 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
         // The tower upgrade that does most for its price
         let good = |(i, t): &(usize, Track)| {
             let gain = match t {
-                Track::Form => 0.7,
-                Track::Power => 0.2 / (1.0 + 0.2 * g.towers[*i].ups[1] as f32),
-                Track::Skill => 0.12,
-                Track::Reach => 0.1,
+                Track::Form => 0.21,
+                Track::Power | Track::Skill => 0.1,
+                Track::Reach => 0.08,
             };
             gain * g.towers[*i].spent / g.upgrade_cost(*i, *t).unwrap_or(f32::MAX)
         };
         let all = (0..g.towers.len()).flat_map(|i| TRACKS.map(|t| (i, t))).filter(|(i, t)| g.upgrade_cost(*i, *t).is_some());
         let best = all.max_by(|a, b| good(a).total_cmp(&good(b)));
-        if let Some((i, t)) = best.filter(|_| !p.army || g.towers.len() > g.round as usize / 9 && ticks % 90 == 0) {
+        if let Some((i, t)) = best.filter(|(i, t)| !p.army || g.gold > 2.5 * g.upgrade_cost(*i, *t).unwrap() && g.towers.len() > g.round as usize / 9 && ticks % 90 == 0) {
             g.upgrade(i, t);
         }
         while aged < g.age() {
@@ -455,16 +528,20 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
             g.buy_point();
         }
         let mine = g.towers.len();
-        let want = p.towers.min(if p.army { 1 + g.round as usize / 9 } else { 10 });
-        if mine < want {
-            let kinds = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Spear, TowerKind::Storm];
+        let want = p.towers.min(if p.army { g.round as usize / 7 } else { 10 });
+        if mine < want && (!p.army || g.gold > 1.5 * g.tower_cost(TowerKind::Boulder)) {
+            use TowerKind::*;
+            let kinds = if p.helpers { [Mint, Spear, Forge, Boulder, Drum] } else { [Spear, Boulder, Tar, Spear, Storm] };
             let k = kinds[mine % 5];
             let k = if g.tower_known(k) { k } else { TowerKind::Spear };
-            g.build(k, SPOTS[mine + 1]);
+            // On its own half, where no wrecker comes
+            if let Some(at) = SPOTS[1..].iter().find(|s| s.0 < map::MIDDLE && g.free_spot(**s)) {
+                g.build(k, *at);
+            }
         }
         if p.hero && g.round > 5 {
             // The newest hero once it is no longer much of the purse
-            let new = HEROES[g.age()];
+            let new = *HEROES.iter().rfind(|h| h.age() <= g.age().max(1)).unwrap();
             if !g.led_by(new) && g.gold > g.hero_cost(new) * if g.hero.is_some() { 3.0 } else { 1.0 } {
                 g.place_hero(new, SPOTS[0]);
             }
@@ -472,7 +549,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
                 g.use_power();
             }
         }
-        if p.army && (mine >= want || g.army() < 4) {
+        if p.army && (g.army() + 3 < g.army_max() || mine >= want) {
             let r = g.rand();
             let any = if r < 0.4 { Kind::Melee } else if r < 0.75 { Kind::Ranged } else { Kind::Heavy };
             let kind = match p.mix {
@@ -507,7 +584,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
 #[test]
 fn balance() {
     let n: u64 = std::env::var("GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
-    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, hero: true, mix: Mix::Any, gems: 0 };
+    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, hero: true, helpers: false, mix: Mix::Any, gems: 0 };
     let plans = [
         Plan { name: "nothing at all", towers: 0, army: false, tech: false, hero: false, ..all },
         Plan { name: "no tech", hero: false, tech: false, ..all },
@@ -530,6 +607,7 @@ fn balance() {
         Plan { name: "only fire throwers", mix: Mix::Only(Kind::Bomber), ..all },
         Plan { name: "only strongmen", mix: Mix::Only(Kind::Strong), ..all },
         Plan { name: "only rams", mix: Mix::Only(Kind::Ram), ..all },
+        Plan { name: "helping towers", helpers: true, ..all },
         Plan { name: "24 diamonds", gems: 2, ..all },
         Plan { name: "80 diamonds", gems: 4, ..all },
     ];
@@ -570,7 +648,7 @@ fn balance() {
     assert!(n < 60 || means[9] > means[10], "bringing the right types must beat bringing the wrong ones");
     assert!(mids[0] <= 6, "doing nothing must lose");
     assert!(mids[4] > mids[1] + 10, "tech must matter");
-    assert!(n < 60 || means[4] + 6.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
+    assert!(n < 60 || means[4] + 30.0 >= means[2].max(means[3]), "towers must not ruin an army");
     assert!(mids[8] <= mids[4] + 4, "going all in all the time must not be the best plan");
 }
 

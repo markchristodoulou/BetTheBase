@@ -449,7 +449,8 @@ impl App {
         let (x, y) = self.sheet(900.0, 560.0);
         let age = self.game.age();
         let (colour, _, casino) = CASINOS[age];
-        let hero = HEROES[age].about();
+        // Whoever comes with this age. The first ages have none, or more than one.
+        let new: Vec<Hero> = HEROES.into_iter().filter(|h| h.age() == age.max(1)).collect();
         self.text(&format!("Welcome to {}!", THE_AGE[age]), W / 2.0, y + 84.0, 48.0, rgb(0xa92a2c), 0.5);
         // The castle in its own window
         let r = Rect::new(x + 46.0, y + 116.0, 372.0, 320.0);
@@ -460,7 +461,7 @@ impl App {
         base(Side::Player, age, r.x + 262.0, r.y + 262.0, 1.15, 0.0, self.clock);
         let us = team(Side::Player);
         Fig::new(r.x + 318.0, r.y + 296.0, 1.0, 1.25).unit(Kind::Melee, age, us, 0.0, 0.0).draw(0.0, false);
-        Fig::new(r.x + 82.0, r.y + 302.0, 1.0, 1.35).hero(HEROES[age], us, 0.0).draw(0.0, false);
+        Fig::new(r.x + 82.0, r.y + 302.0, 1.0, 1.35).hero(new[new.len() - 1], us, 0.0).draw(0.0, false);
         self.fit.clip(None);
         let sign = Rect::new(r.x + 120.0, r.y + 122.0, 134.0, 38.0);
         rrect(sign.x - 4.0, sign.y - 4.0, sign.w + 8.0, sign.h + 8.0, 10.0, INK);
@@ -473,7 +474,10 @@ impl App {
             (casino.to_string(), format!("The jackpot now pays {} times the bet", num(slots::jackpot(age)))),
             ("A richer land".to_string(), "10% more gold after each round".to_string()),
             ("New forms".to_string(), "Troops learn them, towers buy them".to_string()),
-            (format!("A new hero: {}", hero.name), hero.bonus.to_string()),
+            (
+                if new.len() == 1 { "A new hero".to_string() } else { format!("{} new heroes", new.len()) },
+                new.iter().map(|h| h.about().name).collect::<Vec<_>>().join(", "),
+            ),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
             let ly = y + 136.0 + i as f32 * 67.0;
@@ -498,9 +502,9 @@ impl App {
         let (x, y) = self.sheet(900.0, 650.0);
         self.text("How to play", W / 2.0, y + 74.0, 46.0, rgb(0xa92a2c), 0.5);
         let rows = [
-            ("Beat round after round", "A round ends when every enemy is beaten or their base falls. There is no last round."),
-            ("Buy troops, place towers", "New troops join in the first rounds. Towers fit anywhere beside the path. Click one to upgrade it."),
-            ("Bring a hero", "One figure from history at a time. Point at the hero's card to see the bonus and the power."),
+            ("Beat round after round", "When the wave is beaten, your troops storm the enemy base. Take it for more gold, or pull back."),
+            ("Buy troops, place towers", "Towers fit anywhere beside the path. Click one to upgrade it. Beware of wreckers on their half."),
+            ("Bring a hero", "From the Bronze Age on, one at a time. Point at a hero's card to see the bonus and the power."),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
             ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),
@@ -589,7 +593,7 @@ impl App {
         let (x, y) = self.sheet(1040.0, 650.0);
         self.text("Enemies", W / 2.0, y + 74.0, 46.0, rgb(0xa92a2c), 0.5);
         for (i, k) in ENEMIES.into_iter().enumerate() {
-            let r = Rect::new(x + 36.0 + (i % 4) as f32 * 244.0, y + 96.0 + (i / 4) as f32 * 236.0, 236.0, 226.0);
+            let r = Rect::new(x + 34.0 + (i % 5) as f32 * 196.0, y + 96.0 + (i / 5) as f32 * 236.0, 188.0, 226.0);
             let met = self.best.max(1) >= rounds::unlocks(k);
             rrect(r.x, r.y, r.w, r.h, 12.0, if met { rgb(0xf0d6a2) } else { rgb(0xcdb48a) });
             let s = 96.0 / tall(k);
@@ -598,9 +602,9 @@ impl App {
             self.text(if met { name(k, 0) } else { "Not met yet" }, r.x + r.w / 2.0, r.y + 150.0, 24.0, rgb(0xa92a2c), 0.5);
             let line = if met { about(k) } else { "Reach its round to find out." };
             let [a, b] = halves(line);
-            self.text(a, r.x + r.w / 2.0, r.y + 173.0, 16.0, INK, 0.5);
-            self.text(b, r.x + r.w / 2.0, r.y + 191.0, 16.0, INK, 0.5);
-            let from = format!("From round {}", rounds::unlocks(k));
+            self.text(a, r.x + r.w / 2.0, r.y + 173.0, 14.0, INK, 0.5);
+            self.text(b, r.x + r.w / 2.0, r.y + 190.0, 14.0, INK, 0.5);
+            let from = format!("Round {}", rounds::unlocks(k));
             match class(k).filter(|_| met) {
                 Some(c) => {
                     badge(c, r.x + 24.0, r.y + 24.0, 13.0);
@@ -625,7 +629,7 @@ impl App {
         let rows = [
             ("Fighting sounds", "Hits, shots, coins from kills and new rounds", ["Off", "On"], self.audio.battle),
             ("Gambling sounds", "Reels, cards, the ball, wins and losses", ["Off", "On"], self.audio.casino),
-            ("Casino", if self.popup { "Opens over the battle, which stops until you leave" } else { "Stays beside the battle, which slows during a bet" }, ["Beside", "Pop-up"], self.popup),
+            ("Casino", if self.popup { "A big room of its own. The battle stops until you leave" } else { "Stays beside the battle, which slows during a bet" }, ["Beside", "Pop-up"], self.popup),
             ("Next round", if self.auto { "Starts by itself after a few seconds" } else { "Waits until you start it" }, ["I start", "Auto"], self.auto),
             ("Full screen", "F11 does the same", ["Off", "On"], full == Some(true)),
         ];

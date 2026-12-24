@@ -35,6 +35,22 @@ pub enum Spot {
     /// 0 for 1 to 12, 1 for 13 to 24, 2 for 25 to 36.
     Dozen(u8),
     Zero,
+    // The rest only fits on the big table of the casino room.
+    Number(u8),
+    /// Two neighbours, the lower one first.
+    Split(u8, u8),
+    /// The three numbers of a column of the layout, counted from 0.
+    Street(u8),
+    /// Four numbers that meet in a corner, named by the lowest.
+    Corner(u8),
+    /// This street and the next one.
+    Six(u8),
+    /// Every third number: 0 for 1, 4, 7 and so on.
+    Row(u8),
+    Odd,
+    Even,
+    Low,
+    High,
 }
 pub const SPOTS: [Spot; 6] = [Spot::Red, Spot::Black, Spot::Dozen(0), Spot::Dozen(1), Spot::Dozen(2), Spot::Zero];
 
@@ -56,14 +72,28 @@ impl Spot {
             Spot::Black => n > 0 && !is_red(n),
             Spot::Dozen(d) => n > 0 && (n - 1) / 12 == d,
             Spot::Zero => n == 0,
+            Spot::Number(m) => n == m,
+            Spot::Split(a, b) => n == a || n == b,
+            Spot::Street(s) => n > 0 && (n - 1) / 3 == s,
+            Spot::Corner(m) => [m, m + 1, m + 3, m + 4].contains(&n),
+            Spot::Six(s) => n > 0 && ((n - 1) / 3 == s || (n - 1) / 3 == s + 1),
+            Spot::Row(r) => n > 0 && (n - 1) % 3 == r,
+            Spot::Odd => n % 2 == 1,
+            Spot::Even => n > 0 && n % 2 == 0,
+            Spot::Low => (1..=18).contains(&n),
+            Spot::High => n > 18,
         }
     }
     /// What a win hands back for each gold staked, stake included.
     pub fn pays(self) -> f32 {
         match self {
-            Spot::Red | Spot::Black => 2.0,
-            Spot::Dozen(_) => 3.0,
-            Spot::Zero => 36.0,
+            Spot::Red | Spot::Black | Spot::Odd | Spot::Even | Spot::Low | Spot::High => 2.0,
+            Spot::Dozen(_) | Spot::Row(_) => 3.0,
+            Spot::Six(_) => 6.0,
+            Spot::Corner(_) => 9.0,
+            Spot::Street(_) => 12.0,
+            Spot::Split(..) => 18.0,
+            Spot::Zero | Spot::Number(_) => 36.0,
         }
     }
 }
@@ -133,6 +163,8 @@ pub struct Table {
     pub finish: Option<Finish>,
     /// Gold handed back at the end, stake included.
     pub back: f32,
+    /// Every roulette bet of this spin and its gold.
+    pub chips: Vec<(Spot, f32)>,
     /// The pocket the roulette ball will land in.
     pub pocket: u8,
     wait: f32,
@@ -172,7 +204,9 @@ impl Table {
         // Three hands and the dealer never need this many.
         let shoe = (0..70).map(|_| decks.swap_remove((rand() * decks.len() as f32) as usize)).collect();
         let pocket = (rand() * 37.0) as u8;
+        let chips = if let Rules::Roulette(spot) = rules { vec![(spot, bet)] } else { vec![] };
         Table {
+            chips,
             pocket,
             rules,
             bet,
@@ -189,6 +223,13 @@ impl Table {
             wait: 0.0,
             shoe,
         }
+    }
+
+    /// A spin of the wheel with any number of bets on the table.
+    pub fn wheel(chips: &[(Spot, f32)], rand: impl FnMut() -> f32) -> Option<Table> {
+        let mut t = Table::new(Rules::Roulette(chips.first()?.0), chips.iter().map(|c| c.1).sum(), rand);
+        t.chips = chips.to_vec();
+        Some(t)
     }
 
     pub fn yours(&self) -> u32 {
@@ -285,12 +326,12 @@ impl Table {
 
     pub fn step(&mut self) -> Option<TableEvent> {
         self.clock += STEP;
-        if let Rules::Roulette(spot) = self.rules {
+        if let Rules::Roulette(_) = self.rules {
             if self.stage == Stage::Done || self.clock < ROLL {
                 return None;
             }
             self.finish = Some(Finish::Pocket(self.pocket));
-            self.back = if spot.covers(self.pocket) { self.bet * spot.pays() } else { 0.0 };
+            self.back = self.chips.iter().filter(|c| c.0.covers(self.pocket)).map(|c| c.1 * c.0.pays()).sum();
             self.stage = Stage::Done;
             return Some(TableEvent::Settled);
         }
@@ -529,7 +570,9 @@ mod tests {
         let mut sorted = WHEEL.to_vec();
         sorted.sort();
         assert_eq!(sorted, (0..=36).collect::<Vec<u8>>());
-        for spot in SPOTS {
+        use Spot::*;
+        let more = [Number(17), Split(2, 5), Street(11), Corner(32), Six(10), Row(0), Row(2), Odd, Even, Low, High];
+        for spot in SPOTS.into_iter().chain(more) {
             let hits = WHEEL.iter().filter(|n| spot.covers(**n)).count() as f32;
             // Every bet gives back 36 of 37 on average.
             assert_eq!(hits * spot.pays(), 36.0, "{spot:?}");
@@ -542,6 +585,15 @@ mod tests {
                 assert_eq!(t.back, if spot.covers(i) { 10.0 * spot.pays() } else { 0.0 });
             }
         }
+    }
+
+    #[test]
+    fn many_chips_on_one_spin() {
+        let chips = [(Spot::Number(17), 5.0), (Spot::Black, 20.0), (Spot::Even, 10.0)];
+        let t = finish(Table::wheel(&chips, || 17.5 / 37.0).unwrap(), |_| {});
+        // 17 is black and odd.
+        assert_eq!((t.bet, t.back), (35.0, 5.0 * 36.0 + 40.0));
+        assert!(Table::wheel(&[], || 0.0).is_none());
     }
 
     #[test]

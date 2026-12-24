@@ -30,6 +30,8 @@ pub enum Kind {
     Balloon,
     /// Every tenth round.
     Boss,
+    /// Takes the player's towers apart, on the enemy's half of the map.
+    Wrecker,
 }
 /// What the player can train, in the order of `Kind`. The first three are the plain ones of each type.
 pub const KINDS: [Kind; 9] = [
@@ -49,7 +51,7 @@ pub const SQUADS: [[Kind; 3]; 3] = [
     [Kind::Ranged, Kind::Healer, Kind::Bomber],
     [Kind::Heavy, Kind::Strong, Kind::Ram],
 ];
-pub const ENEMIES: [Kind; 8] = [
+pub const ENEMIES: [Kind; 9] = [
     Kind::Melee,
     Kind::Ranged,
     Kind::Runner,
@@ -57,6 +59,7 @@ pub const ENEMIES: [Kind; 8] = [
     Kind::Brute,
     Kind::Balloon,
     Kind::Shaman,
+    Kind::Wrecker,
     Kind::Boss,
 ];
 
@@ -91,7 +94,7 @@ impl Class {
 /// The Warlord's type changes every time: see `rounds::class_of`.
 pub fn class(kind: Kind) -> Option<Class> {
     match kind {
-        Kind::Melee | Kind::Scout | Kind::Guard | Kind::Runner | Kind::Brute => Some(Class::Fighter),
+        Kind::Melee | Kind::Scout | Kind::Guard | Kind::Runner | Kind::Brute | Kind::Wrecker => Some(Class::Fighter),
         Kind::Ranged | Kind::Healer | Kind::Bomber | Kind::Shaman => Some(Class::Shooter),
         Kind::Heavy | Kind::Strong | Kind::Ram | Kind::Balloon => Some(Class::Heavy),
         Kind::Boss => None,
@@ -143,6 +146,7 @@ fn base_stats(kind: Kind) -> Stats {
         Kind::Brute => (55.0, 0.0, 170.0, 20.0, 1.1, 14.0, 52.0, 15.0),
         Kind::Shaman => (45.0, 0.0, 70.0, 6.0, 1.2, 120.0, 66.0, 11.0),
         Kind::Balloon => (50.0, 0.0, 85.0, 26.0, 1.4, 10.0, 56.0, 14.0),
+        Kind::Wrecker => (35.0, 0.0, 110.0, 9.0, 0.9, 12.0, 62.0, 12.0),
         Kind::Boss => (450.0, 0.0, 1500.0, 70.0, 1.6, 24.0, 30.0, 34.0),
     };
     Stats { name: "", cost, train, hp, dmg, every, range, speed, half }
@@ -157,8 +161,6 @@ pub const THE_AGE: [&str; AGES] =
 pub const AGE_POINTS: [u32; AGES] = [0, 9, 28, 55, 88, 122];
 /// What each age multiplies prices and strength by.
 pub const AGE_COST: [f32; AGES] = [1.0, 1.8, 3.2, 5.6, 9.0, 16.0];
-/// Towers are bought once and stay, so theirs rise faster.
-pub const TOWER_AGE_COST: [f32; AGES] = [1.0, 2.0, 4.0, 8.0, 15.0, 30.0];
 pub const AGE_POWER: [f32; AGES] = [1.0, 1.7, 2.9, 5.0, 8.5, 14.5];
 
 /// The player's troops. `age` is a place in `AGE_NAMES`.
@@ -195,6 +197,7 @@ pub fn name(kind: Kind, age: usize) -> &'static str {
         Kind::Shaman => "Shaman",
         Kind::Balloon => "Balloon",
         Kind::Boss => "Warlord",
+        Kind::Wrecker => "Wrecker",
     }
 }
 /// One line for the enemy guide and the troop cards.
@@ -214,6 +217,7 @@ pub fn about(kind: Kind) -> &'static str {
         Kind::Shaman => "Heals every enemy near it. Get it first.",
         Kind::Balloon => "Flies past. Needs shooters, spears or lightning.",
         Kind::Boss => "Every tenth round, with a new type each time.",
+        Kind::Wrecker => "Takes apart your towers on their half of the map.",
     }
 }
 
@@ -241,8 +245,21 @@ pub enum TowerKind {
     Tar,
     /// Hits a group anywhere, flyers too. Needs a tech.
     Storm,
+    // These three never hurt anyone. Saves store a tower's place in this list.
+    /// Towers near it hit harder.
+    Forge,
+    /// Troops near it hit harder.
+    Drum,
+    /// Pays gold after each round.
+    Mint,
 }
-pub const TOWERS: [TowerKind; 4] = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Storm];
+pub const TOWERS: [TowerKind; 7] =
+    [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Storm, TowerKind::Forge, TowerKind::Drum, TowerKind::Mint];
+/// What every level of an upgrade multiplies by.
+pub const BETTER: f32 = 1.1;
+
+/// Gold that a new mint pays after round 1. It grows with the rounds.
+const MINT: f32 = 13.0;
 
 pub struct TowerStats {
     pub name: &'static str,
@@ -256,25 +273,45 @@ pub struct TowerStats {
     /// Share of its health a slowed target loses each second.
     pub burn: f32,
     pub hits_air: bool,
+    /// For towers that only help: the share added to the damage of others, or the gold after a round.
+    pub boost: f32,
+    /// What their own skill gives: faster towers, health a second, or more gold for kills.
+    pub extra: f32,
+}
+
+/// Whether a tower only helps others.
+pub fn helps(kind: TowerKind) -> bool {
+    matches!(kind, TowerKind::Forge | TowerKind::Drum | TowerKind::Mint)
 }
 
 pub fn tower_stats(kind: TowerKind, level: usize) -> TowerStats {
     let (name, cost, dmg, every, range, splash, slow, hits_air) = match kind {
-        TowerKind::Spear => (["Spear hut", "Javelin post", "Crossbow", "Gatling gun", "Turret", "Laser tower"][level], 60.0, 11.0, 0.6, 125.0, 0.0, 0.0, true),
-        TowerKind::Boulder => (["Boulder", "Catapult", "Cannon", "Howitzer", "Mortar", "Plasma gun"][level], 110.0, 28.0, 1.8, 145.0, 48.0, 0.0, false),
-        TowerKind::Tar => (["Tar pot", "Oil jars", "Hot oil", "Steam jet", "Napalm", "Freeze ray"][level], 80.0, 6.0, 1.1, 110.0, 44.0, 1.8, false),
-        TowerKind::Storm => (["Storm pole", "Bronze mast", "Storm rod", "Telegraph", "Tesla coil", "Ion spire"][level], 150.0, 20.0, 1.1, 130.0, 60.0, 0.0, true),
+        TowerKind::Spear => (["Spear hut", "Javelin post", "Crossbow", "Gatling gun", "Turret", "Laser tower"][level], 180.0, 11.0, 0.6, 125.0, 0.0, 0.0, true),
+        TowerKind::Boulder => (["Boulder", "Catapult", "Cannon", "Howitzer", "Mortar", "Plasma gun"][level], 330.0, 28.0, 1.8, 145.0, 48.0, 0.0, false),
+        TowerKind::Tar => (["Tar pot", "Oil jars", "Hot oil", "Steam jet", "Napalm", "Freeze ray"][level], 240.0, 6.0, 1.1, 110.0, 44.0, 1.8, false),
+        TowerKind::Storm => (["Storm pole", "Bronze mast", "Storm rod", "Telegraph", "Tesla coil", "Ion spire"][level], 450.0, 20.0, 1.1, 130.0, 60.0, 0.0, true),
+        TowerKind::Forge => (["Whetstone", "Bronze forge", "Smithy", "Arsenal", "Radar post", "Power core"][level], 300.0, 0.0, 1.0, 115.0, 0.0, 0.0, false),
+        TowerKind::Drum => (["War drum", "War horn", "War banner", "Bugle post", "Radio mast", "Holo beacon"][level], 270.0, 0.0, 1.0, 125.0, 0.0, 0.0, false),
+        TowerKind::Mint => (["Shell trader", "Market stall", "Mint", "Bank", "Stock office", "Star bank"][level], 300.0, 0.0, 1.0, 110.0, 0.0, 0.0, false),
     };
+    let form = BETTER.powi(level as i32);
     TowerStats {
         name,
-        cost: cost * TOWER_AGE_COST[level],
-        dmg: dmg * AGE_POWER[level],
-        every,
+        cost,
+        dmg: dmg * form,
+        every: every / form,
         range,
         splash,
         slow,
         burn: 0.0,
         hits_air,
+        boost: match kind {
+            TowerKind::Forge => 0.2 * form,
+            TowerKind::Drum => 0.2 * form,
+            TowerKind::Mint => MINT * form,
+            _ => 0.0,
+        },
+        extra: 0.0,
     }
 }
 

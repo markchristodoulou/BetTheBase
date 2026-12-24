@@ -4,6 +4,7 @@
 
 mod art;
 mod audio;
+mod casino;
 mod pages;
 mod save;
 
@@ -29,7 +30,15 @@ const FIGURE: f32 = 0.74;
 const PANEL: f32 = 466.0;
 /// The casino is laid out for a bigger panel, then shrunk towards the bottom right corner.
 const CASINO: f32 = 0.84;
-const TOWER_KEYS: [(KeyCode, &str); 4] = [(KeyCode::Q, "Q"), (KeyCode::W, "W"), (KeyCode::E, "E"), (KeyCode::R, "R")];
+const TOWER_KEYS: [(KeyCode, &str); 7] = [
+    (KeyCode::Q, "Q"),
+    (KeyCode::W, "W"),
+    (KeyCode::E, "E"),
+    (KeyCode::R, "R"),
+    (KeyCode::Y, "Y"),
+    (KeyCode::U, "U"),
+    (KeyCode::I, "I"),
+];
 const SPEED: f32 = if cfg!(feature = "fast") { 8.0 } else { 1.0 };
 
 fn conf() -> Conf {
@@ -182,6 +191,12 @@ struct App {
     /// The casino is a pop-up that stops the battle, and whether it is open now.
     popup: bool,
     gambling: bool,
+    /// Chips on the big roulette table, and those of the last spin.
+    chips: Vec<(Spot, f32)>,
+    before: Vec<(Spot, f32)>,
+    /// The last pockets and the last slot results, newest first.
+    pockets: Vec<u8>,
+    spins: Vec<(String, i32)>,
     /// The run as it was last saved. Empty when there is none.
     saved: String,
     /// Seconds until the next look at whether something needs saving.
@@ -295,6 +310,8 @@ impl App {
         self.owed = 0.0;
         self.rested = 0.0;
         self.gambling = false;
+        self.chips.clear();
+        self.before.clear();
         self.over = 0.0;
         self.hurt = [0.0; 2];
         self.banner = (String::new(), 9.0);
@@ -406,6 +423,21 @@ impl App {
                     self.burst(at.0, at.1, 14, CREAM, 170.0, false);
                     self.audio.play(&self.audio.stop, 0.5);
                 }
+                Event::Wrecked { at, gold } => {
+                    self.burst(at.0, at.1 - 10.0, 26, rgb(0x9a6236), 260.0, false);
+                    self.floaters.push(Floater { at: vec2(at.0, at.1 - 50.0), text: format!("Tower lost, +{}", num(gold)), life: 2.4, c: rgb(0xffb09f) });
+                    self.audio.play(&self.audio.boom, 0.4);
+                    // The towers after it moved up in the list.
+                    self.chosen = None;
+                }
+                Event::Paid { at, gold } => {
+                    self.floaters.push(Floater { at: vec2(at.0, at.1 - 52.0), text: format!("+{}", num(gold)), life: 2.2, c: GOLD });
+                    self.burst(at.0, at.1 - 30.0, 6, GOLD, 160.0, true);
+                }
+                Event::Siege => {
+                    self.banner = ("Storm their base!".into(), 0.0);
+                    self.audio.play(&self.audio.fanfare, 0.4);
+                }
                 Event::HeroLevel(level) => {
                     if let Some(p) = &self.game.hero {
                         let new = level >= hero::POWER_AT && level - 2 < hero::POWER_AT;
@@ -414,12 +446,12 @@ impl App {
                     }
                 }
                 Event::Power(hero) => {
-                    self.banner = (format!("{}!", hero.about().power), 0.0);
+                    self.banner = (format!("{}!", hero.about().power.trim_end_matches('!')), 0.0);
                     self.shake = 1.0;
-                    let s = if matches!(hero, Hero::Ramesses | Hero::Armstrong) { &self.audio.boom } else { &self.audio.fanfare };
+                    let s = if matches!(hero, Hero::Ramesses | Hero::Armstrong | Hero::Napoleon) { &self.audio.boom } else { &self.audio.fanfare };
                     self.audio.play(s, 0.6);
-                    let ours = matches!(hero, Hero::Joan | Hero::Lincoln);
-                    let c = rgb([0xbfe8ff, 0xe8c070, 0xffe28a, 0xfff3d6, 0x8ff0a8, 0xffb040][hero as usize]);
+                    let ours = matches!(hero, Hero::Joan | Hero::Lincoln | Hero::Gilgamesh | Hero::Leonidas | Hero::Leonardo | Hero::Roosevelt);
+                    let c = mix(shine(hero), WHITE, 0.25);
                     let at: Vec<f32> = self.game.units.iter().filter(|u| (u.side == Side::Player) == ours).map(|u| u.x).collect();
                     let lost = match hero {
                         Hero::Ramesses => hero::STORM,
@@ -456,6 +488,8 @@ impl App {
                     let line = match new {
                         _ if boss => "The Warlord is coming!".into(),
                         Some(k) => format!("New enemy: {}", name(k, 0)),
+                        None if round == rounds::ARMED[1] => "Their castle has a cannon now".into(),
+                        None if round == rounds::ARMED[2] => "Their castle pours boiling oil now".into(),
                         None => format!("Round {round}"),
                     };
                     self.banner = (line, 0.0);
@@ -502,6 +536,9 @@ impl App {
     fn show_win(&mut self, o: Outcome, bet: f32, age: usize) {
         let gold = prize(o, age, bet).gold;
         let (text, mood) = (prize_text(o, age, bet), mood(o));
+        let (x, y) = self.casino_middle();
+        self.spins.insert(0, (text.clone(), mood));
+        self.spins.truncate(9);
         self.board = (text, 0.0, mood);
         let s = match mood {
             2 if o == Outcome::Jackpot => &self.audio.jackpot,
@@ -513,9 +550,9 @@ impl App {
         self.audio.play_casino(s, if mood == 0 { 0.2 } else { 0.5 });
         if gold > 0.0 {
             let n = if o == Outcome::Jackpot { 70 } else { 14 };
-            self.burst(884.0, 530.0, n, GOLD, 620.0, true);
+            self.burst(x, y, n, GOLD, 620.0, true);
         } else if mood == 2 {
-            self.burst(884.0, 530.0, 40, rgb(0xffe28a), 520.0, false);
+            self.burst(x, y, 40, rgb(0xffe28a), 520.0, false);
         }
         match o {
             Outcome::Jackpot => self.banner = (format!("Jackpot! +{} gold", num(gold)), 0.0),
@@ -534,6 +571,10 @@ impl App {
     fn show_hand(&mut self) {
         let Some((t, end)) = self.game.table.as_ref().and_then(|t| Some((t, t.finish?))) else { return };
         let net = t.back - t.bet;
+        if let Finish::Pocket(n) = end {
+            self.pockets.insert(0, n);
+            self.pockets.truncate(14);
+        }
         let head = match end {
             Finish::Blackjack => "Blackjack!",
             Finish::Win => "You win",
@@ -573,10 +614,15 @@ impl App {
         };
         self.audio.play_casino(s, if mood > 0 { 0.5 } else { 0.25 });
         if net > 0.0 {
-            self.burst(884.0, 540.0, if big { 60 } else { 22 }, GOLD, 620.0, true);
+            let (x, y) = self.casino_middle();
+            self.burst(x, y, if big { 60 } else { 22 }, GOLD, 620.0, true);
         }
     }
 
+    /// Where wins burst out.
+    fn casino_middle(&self) -> (f32, f32) {
+        if self.gambling { (W / 2.0, 330.0) } else { (884.0, 530.0) }
+    }
     fn nudge(&mut self, by: f32) {
         if !self.game.betting() {
             self.game.bet = (self.game.stake() + by).clamp(1.0, self.game.gold.floor().max(1.0));
@@ -587,6 +633,7 @@ impl App {
     /// Places a bet on whichever game is open.
     fn bet(&mut self) {
         let placed = match self.parlor {
+            Parlor::Roulette if self.gambling => self.spin_wheel(),
             Parlor::Slots => self.game.start_spin(),
             Parlor::Blackjack => self.game.start_hand(Rules::Blackjack),
             Parlor::Baccarat => self.game.start_hand(Rules::Baccarat(self.pick)),
@@ -760,6 +807,9 @@ impl App {
                 if is_key_pressed(Backspace) && !self.game.queue.is_empty() {
                     self.cancel(self.game.queue.len() - 1);
                 }
+                if is_key_pressed(Z) {
+                    self.game.pull_back();
+                }
                 if is_key_pressed(X) {
                     self.game.use_power();
                 }
@@ -798,7 +848,9 @@ impl App {
         if is_key_pressed(A) && self.parlor == Parlor::Baccarat && !self.game.betting() {
             self.pick = PICKS[(self.pick as usize + 1) % 3];
         }
-        if is_key_pressed(A) && self.parlor == Parlor::Roulette && !self.game.betting() {
+        if is_key_pressed(A) && self.parlor == Parlor::Roulette && self.gambling {
+            self.same_again();
+        } else if is_key_pressed(A) && self.parlor == Parlor::Roulette && !self.game.betting() {
             let i = SPOTS.iter().position(|s| *s == self.spot).unwrap_or(0);
             self.spot = SPOTS[(i + 1) % SPOTS.len()];
         }
@@ -973,7 +1025,7 @@ impl App {
         };
         // A power colours the whole land for as long as it works.
         if let Some((hero, left)) = g.spell {
-            let c = rgb([0xa9dcff, 0xe0b050, 0xffe28a, 0xffe9c0, 0x54d07a, 0xff9a3c][hero as usize]);
+            let c = shine(hero);
             draw_rectangle(f.l, f.t, f.r - f.l, PANEL - f.t, fade(c, 0.34 * (left * 1.5).min(1.0)));
         }
         if let Some(h) = g.hero.as_ref().filter(|h| self.placing.is_none() && self.mouse.distance(vec2(h.at.0, h.at.1 - 14.0)) < 26.0) {
@@ -1040,6 +1092,16 @@ impl App {
                     let every = w.stats().every;
                     let kick = ((w.cooldown - every + 0.25) / 0.25).clamp(0.0, 1.0);
                     Fig::new(p.x, p.y, w.dir, FIGURE).tower(w.kind, w.form(), team(Side::Player), kick).draw(0.0, false);
+                    if g.spell.is_some_and(|s| s.0 == Hero::Leonardo) && !helps(w.kind) {
+                        draw_ellipse_lines(p.x, p.y, 24.0, 9.0, 0.0, 3.0, GOLD);
+                    }
+                    if w.wreck > 0.0 {
+                        // Half apart already
+                        let top = p.y - 66.0;
+                        draw_rectangle(p.x - 22.0, top, 44.0, 8.0, INK);
+                        draw_rectangle(p.x - 21.0, top + 1.0, 42.0 * w.wreck.min(1.0), 6.0, rgb(0xf0802c));
+                        self.loud("Wrecker!", p.x, top - 6.0, 14.0, rgb(0xffb09f), 0.5);
+                    }
                 }
                 Thing::Unit(u, face) => {
                     let half = enemy_stats(u.kind).half;
@@ -1066,7 +1128,7 @@ impl App {
                             let at = *p - vec2(0.0, high + 32.0);
                             self.loud("Back!", at.x, at.y, 14.0, rgb(0x8ff0a8), 0.5);
                         }
-                        Some(Hero::Joan) if !foe => {
+                        Some(Hero::Joan | Hero::Leonidas | Hero::Roosevelt) if !foe => {
                             draw_ellipse_lines(p.x, p.y, half + 9.0, 7.0, 0.0, 3.0, GOLD);
                         }
                         _ => {}
@@ -1162,24 +1224,32 @@ impl App {
         }
     }
 
-    /// The castle's own weapons, up on the wall.
+    /// The weapons of both castles, up on the wall.
     fn draw_guns(&self) {
-        let (g, cloth) = (&self.game, team(Side::Player));
+        self.draw_armed(Side::Player);
+        self.draw_armed(Side::Enemy);
+    }
+    fn draw_armed(&self, side: Side) {
+        let (g, cloth, mine) = (&self.game, team(side), side == Side::Player);
+        let age = if mine { g.age() } else { rounds::look(g.round) };
+        let gun = |i: usize| if mine { g.gun(i) } else { g.enemy_gun(i) };
+        let flip = |x: f32| if mine { x } else { W - x };
+        let dir = side.dir();
         // How high the roof is at the two places, in each age
-        let (left, right) = [(192.0, 214.0), (194.0, 223.0), (200.0, 200.0), (199.0, 199.0), (199.0, 199.0), (214.0, 214.0)][g.age()];
-        let kick = |i: usize| g.gun(i).map_or(0.0, |s| ((g.guns[i] - s.every) / 0.3 + 1.0).clamp(0.0, 1.0));
-        let archers = g.techs.level(GUNS[0].1).min(3);
+        let (left, right) = [(192.0, 214.0), (194.0, 223.0), (200.0, 200.0), (199.0, 199.0), (199.0, 199.0), (214.0, 214.0)][age];
+        let kick = |i: usize| gun(i).map_or(0.0, |s| ((g.guns[side.idx()][i] - s.every) / 0.3 + 1.0).clamp(0.0, 1.0));
+        let archers = if mine { g.techs.level(GUNS[0].1).min(3) } else { (1 + g.round / 20).min(3) };
         for n in 0..archers {
             let x = 52.0 + n as f32 * 17.0;
-            Fig::new(x, left, 1.0, 0.56).unit(Kind::Ranged, g.age(), cloth, 0.0, kick(0)).draw(0.0, false);
+            Fig::new(flip(x), left, dir, 0.56).unit(Kind::Ranged, age, cloth, 0.0, kick(0)).draw(0.0, false);
         }
-        if g.gun(1).is_some() {
-            Fig::new(107.0, right, 1.0, 0.66).tower(TowerKind::Boulder, g.age().max(1), cloth, kick(1)).draw(0.0, false);
+        if gun(1).is_some() {
+            Fig::new(flip(107.0), right, dir, 0.66).tower(TowerKind::Boulder, age.max(1), cloth, kick(1)).draw(0.0, false);
         }
-        if g.gun(2).is_some() {
+        if gun(2).is_some() {
             // The pot hangs from a beam beside the gate.
-            let mut f = Fig::beam(120.0, 246.0);
-            f = f.tower(TowerKind::Tar, g.age().min(2), cloth, kick(2));
+            let mut f = Fig::beam(flip(120.0), 246.0, dir);
+            f = f.tower(TowerKind::Tar, age.min(2), cloth, kick(2));
             f.draw(0.0, false);
         }
     }
@@ -1193,21 +1263,28 @@ impl App {
         rrect(m.x, m.y, m.w, m.h, 14.0, CREAM);
         self.text(tower_stats(t.kind, t.form()).name, m.x + 16.0, m.y + 29.0, 24.0, rgb(0xa92a2c), 0.0);
         let s = t.stats();
-        let line = format!("{} damage, {:.1} s", num(s.dmg.round()), s.every);
+        let line = match t.kind {
+            TowerKind::Mint => format!("Pays {} a round", num(g.mint_pay(i))),
+            TowerKind::Forge | TowerKind::Drum => format!("+{:.0}% damage", s.boost * 100.0),
+            _ => format!("{} damage, {:.2} s", num(s.dmg), s.every),
+        };
         self.text(&line, m.x + m.w - 14.0, m.y + 28.0, 14.0, rgb(0x7d5a50), 1.0);
         let skill = match t.kind {
-            TowerKind::Spear => ("Quick hands", "12% faster"),
-            TowerKind::Boulder => ("Big blast", "20% wider"),
+            TowerKind::Spear => ("Quick hands", "+10% speed"),
+            TowerKind::Boulder => ("Big blast", "+10% width"),
             TowerKind::Tar => ("Burning", "1% health a second"),
-            TowerKind::Storm => ("Chain lightning", "20% wider"),
+            TowerKind::Storm => ("Chain lightning", "+10% width"),
+            TowerKind::Forge => ("Sharp tools", "Towers fire 3% faster"),
+            TowerKind::Drum => ("Field kitchen", "Troops heal 1% a second"),
+            TowerKind::Mint => ("Tax post", "+10% kill gold nearby"),
         };
         let next = (t.form() + 1).min(AGES - 1);
         for track in TRACKS {
             let n = t.ups[track as usize];
             let (name, gives) = match track {
                 Track::Form if n as usize == next => ("Newest form", "Nothing better is known"),
-                Track::Form => (tower_stats(t.kind, next).name, "1.7x stronger"),
-                Track::Power => ("Power", if t.kind == TowerKind::Tar { "+30% damage" } else { "+20% damage" }),
+                Track::Form => (tower_stats(t.kind, next).name, if helps(t.kind) { "+10% to what it gives" } else { "+10% damage and speed" }),
+                Track::Power => ("Power", if helps(t.kind) { "+10% to what it gives" } else { "+10% damage" }),
                 Track::Skill => skill,
                 Track::Reach => ("Long reach", "+8% range"),
             };
@@ -1310,6 +1387,7 @@ impl App {
         self.text(&line, x + BAR / 2.0, y + 14.0, 14.0, CREAM, 0.5);
         let left = match (g.phase, g.enemies_left()) {
             (Phase::Break, _) => "get ready".to_string(),
+            (_, 0) => "storm their base!".to_string(),
             (_, 1) => "1 enemy left".to_string(),
             (_, n) => format!("{n} enemies left"),
         };
@@ -1323,8 +1401,19 @@ impl App {
         if self.banner.1 < 2.8 && g.phase != Phase::Over {
             let b = self.banner.1;
             let a = (b * 6.0).min(1.0) * ((2.8 - b) * 2.5).min(1.0);
-            self.loud(&self.banner.0, W / 2.0, 146.0 - (1.0 - (b * 6.0).min(1.0)) * 20.0, 44.0, fade(rgb(0xffe28a), a), 0.5);
+            self.loud(&self.banner.0, W / 2.0, 176.0 - (1.0 - (b * 6.0).min(1.0)) * 20.0, 44.0, fade(rgb(0xffe28a), a), 0.5);
         }
+
+        if let Some(left) = g.siege.filter(|_| g.enemies_left() == 0) {
+            let r = Rect::new(W / 2.0 - 132.0, self.fit.t + 98.0, 264.0, 38.0);
+            let (hit, lift) = self.button(r, CREAM, true);
+            self.text(&format!("Pull back (Z), {:.0} s left", left.ceil()), r.x + 132.0, r.y + 25.0 + lift, 18.0, INK, 0.5);
+            if hit && self.screen == Screen::Play {
+                self.game.pull_back();
+                self.click = false;
+            }
+        }
+        let g = &self.game;
 
         // The hero's power fills up from the left
         if let Some(p) = &g.hero {
@@ -1474,33 +1563,6 @@ impl App {
             self.visit(true);
         }
     }
-    /// The casino in the middle of the window, over a battle that stands still.
-    fn draw_popup(&mut self) {
-        self.shade(0.62);
-        let (f, mouse, s) = (self.fit, self.mouse, 1.55);
-        // The middle of the machine lands in the middle of the window.
-        let (w, h) = ((f.r - f.l) / s, (f.b - f.t) / s);
-        let (l, t) = (982.0 - w / 2.0, 570.0 - h / 2.0);
-        self.fit = Fit { k: f.k * s, l, r: l + w, t, b: t + h };
-        self.mouse = self.fit.mouse();
-        set_camera(&self.fit.camera(Vec2::ZERO));
-        self.draw_machine();
-        let gold = format!("{} gold", num(self.game.gold.floor()));
-        coin(712.0, 378.0, 11.0);
-        self.loud(&gold, 730.0, 386.0, 25.0, rgb(0xffd666), 0.0);
-        self.loud("The battle is waiting", 1256.0, 384.0, 18.0, CREAM, 1.0);
-        let r = Rect::new(982.0 - 130.0, 722.0, 260.0, 36.0);
-        let (hit, lift) = self.button(r, CREAM, !self.game.betting());
-        self.text("Back to the battle (Esc)", 982.0, r.y + 24.0 + lift, 19.0, INK, 0.5);
-        self.draw_sparks(true);
-        (self.fit, self.mouse) = (f, mouse);
-        set_camera(&self.fit.camera(Vec2::ZERO));
-        if hit && self.screen == Screen::Play {
-            self.click = false;
-            self.visit(false);
-        }
-    }
-
     /// Where the cards start and end: from the edge of the window to the casino.
     fn shelf(&self) -> (f32, f32) {
         (self.fit.l + 20.0, self.fit.r - 500.0)
@@ -1688,32 +1750,35 @@ impl App {
 
     fn tower_card(&mut self, i: usize) {
         let (left, right) = self.shelf();
-        let pitch = (right - left + 10.0) / 4.0;
-        let r = Rect::new(left + i as f32 * pitch, 520.0, pitch - 10.0, 182.0);
+        let pitch = (right - left + 7.0) / TOWERS.len() as f32;
+        let r = Rect::new(left + i as f32 * pitch, 520.0, pitch - 7.0, 182.0);
         let kind = TOWERS[i];
         let g = &self.game;
         let (known, on) = (g.tower_known(kind), g.can_tower(kind));
         let (hit, lift) = self.button(r, if self.placing == Some(Placing::Tower(kind)) { GOLD } else { rgb(0xdfe8d2) }, on);
         let (y, brown) = (r.y + lift, rgb(0x7d5a50));
-        self.text(tower_stats(kind, 0).name, r.x + 40.0, y + 29.0, 22.0, INK, 0.0);
-        draw_poly(r.x + 22.0, y + 22.0, 24, 11.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
-        self.text(TOWER_KEYS[i].1, r.x + 22.0, y + 28.0, 16.0, CREAM, 0.5);
-        Fig::new(r.x + r.w - 48.0, y + 150.0, 1.0, 1.35).tower(kind, 0, team(Side::Player), 0.0).draw(0.0, !on);
+        let mid = r.x + r.w / 2.0;
+        self.text(tower_stats(kind, 0).name, mid, y + 23.0, 17.0, INK, 0.5);
+        draw_poly(r.x + 14.0, y + 42.0, 24, 9.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
+        self.text(TOWER_KEYS[i].1, r.x + 14.0, y + 47.0, 13.5, CREAM, 0.5);
+        Fig::new(mid + 4.0, y + 101.0, 1.0, 1.0).tower(kind, 0, team(Side::Player), 0.0).draw(0.0, !on);
         let lines = match kind {
-            TowerKind::Spear => ["Quick shots", "at one enemy.", "Hits balloons."],
-            TowerKind::Boulder => ["Slow blasts", "into a group.", "Ground only."],
-            TowerKind::Tar => ["Slows a group", "right down.", "Ground only."],
-            TowerKind::Storm => ["Zaps a whole", "group at once.", "Hits balloons."],
+            TowerKind::Spear => ["Quick shots.", "Hits balloons."],
+            TowerKind::Boulder => ["Blasts groups", "on the ground."],
+            TowerKind::Tar => ["Slows groups", "on the ground."],
+            TowerKind::Storm => ["Zaps groups", "and balloons."],
+            TowerKind::Forge => ["Towers near it", "hit 20% harder."],
+            TowerKind::Drum => ["Troops near it", "hit 20% harder."],
+            TowerKind::Mint => ["Pays gold after", "each round."],
         };
         for (n, line) in lines.iter().enumerate() {
-            self.text(line, r.x + 13.0, y + 60.0 + n as f32 * 18.0, 15.0, rgb(0x4a3430), 0.0);
+            self.text(line, mid, y + 123.0 + n as f32 * 15.0, 13.0, rgb(0x4a3430), 0.5);
         }
         if known {
-            coin(r.x + 23.0, y + 155.0, 10.0);
-            self.text(&num(self.game.tower_cost(kind)), r.x + 40.0, y + 164.0, 26.0, if on { INK } else { brown }, 0.0);
+            let w = self.text(&num(self.game.tower_cost(kind)), mid + 10.0, y + 168.0, 22.0, if on { INK } else { brown }, 0.5);
+            coin(mid - w / 2.0 - 3.0, y + 160.0, 8.5);
         } else {
-            self.text("Needs the", r.x + 13.0, y + 145.0, 15.0, brown, 0.0);
-            self.text("Lightning tech", r.x + 13.0, y + 163.0, 15.0, brown, 0.0);
+            self.text("Lightning tech", mid, y + 166.0, 13.0, brown, 0.5);
         }
         if hit && self.screen == Screen::Play {
             self.pick_tower(kind);
@@ -1723,11 +1788,12 @@ impl App {
     /// One hero for each age. The line above tells more about the one under the mouse, or the one on the map.
     fn hero_cards(&mut self) {
         let (left, right) = self.shelf();
-        let pitch = (right - left + 8.0) / HEROES.len() as f32;
+        // Two rows of cards
+        let pitch = (right - left + 7.0) / 6.0;
         let mut shown = self.game.hero.as_ref().map(|p| p.hero);
         let mut sheet = None;
         for (i, h) in HEROES.into_iter().enumerate() {
-            let r = Rect::new(left + i as f32 * pitch, 547.0, pitch - 8.0, 155.0);
+            let r = Rect::new(left + (i % 6) as f32 * pitch, 545.0 + (i / 6) as f32 * 81.0, pitch - 7.0, 73.0);
             let (a, g) = (h.about(), &self.game);
             let (known, here, on) = (g.hero_known(h), g.led_by(h), g.can_hero(h));
             if self.over(r) {
@@ -1742,22 +1808,21 @@ impl App {
             };
             let (hit, lift) = self.button(r, paper, on);
             let (y, mid) = (r.y + lift, r.x + r.w / 2.0);
-            self.text(a.name, mid, y + 21.0, 15.5, INK, 0.5);
-            let fig = Fig::new(mid + if h == Hero::Joan || h == Hero::Turing || h == Hero::Armstrong { 9.0 } else { -3.0 }, y + 95.0, 1.0, 0.92);
+            self.text(a.name, mid, y + 18.0, if a.name.len() > 13 { 13.5 } else { 15.0 }, INK, 0.5);
+            let behind = matches!(h, Hero::Joan | Hero::Turing | Hero::Armstrong);
+            let fig = Fig::new(r.x + if behind { 36.0 } else { 26.0 }, y + 67.0, 1.0, 0.62);
             let fig = fig.hero(h, team(Side::Player), 0.0);
             if known { fig.draw(0.0, !on && !here) } else { fig.shadow() }
-            // The bonus on two lines
-            let split = a.bonus.char_indices().filter(|c| c.1 == ' ').min_by_key(|c| c.0.abs_diff(a.bonus.len() / 2)).map_or(0, |c| c.0);
-            for (n, part) in [&a.bonus[..split], a.bonus[split..].trim()].iter().enumerate() {
-                self.text(part, mid, y + 111.0 + n as f32 * 14.0, 13.0, rgb(0x7d3a35), 0.5);
-            }
+            let end = r.x + r.w - 8.0;
             if here {
-                self.text("On the map", mid, y + 145.0, 15.0, rgb(0x1c6b52), 0.5);
+                self.text("Here", end, y + 49.0, 16.0, rgb(0x1c6b52), 1.0);
             } else if known {
-                let w = self.text(&num(a.cost), mid + 9.0, y + 147.0, 20.0, INK, 0.5);
-                coin(mid - w / 2.0 - 5.0, y + 140.0, 8.0);
+                let w = self.text(&num(a.cost), end, y + 50.0, 20.0, INK, 1.0);
+                coin(end - w - 11.0, y + 43.0, 7.5);
             } else {
-                self.text(&format!("In {}", THE_AGE[i]), mid, y + 145.0, 13.0, INK, 0.5);
+                let [a, b] = [["", ""], ["Bronze", "Age"], ["Middle", "Ages"], ["Civil", "War"], ["Modern", "age"], ["Space", "Age"]][h.age()];
+                self.text(a, end, y + 43.0, 14.0, INK, 1.0);
+                self.text(b, end, y + 59.0, 14.0, INK, 1.0);
             }
             if hit && self.screen == Screen::Play {
                 self.pick_hero(h);
@@ -2007,16 +2072,9 @@ impl App {
                 let cx = start + step * k as f32 + (r.x + r.w - CARD_W - 6.0 - start) * q;
                 let cy = r.y + 30.0 - 10.0 * q;
                 let up = !(house && k == 1 && t.hole);
-                let ink = card(cx, cy, d.card.suit, up);
+                let ink = card(cx, cy, 1.0, d.card.suit, up);
                 if up {
-                    let rank = match d.card.rank {
-                        1 => "A".into(),
-                        11 => "J".into(),
-                        12 => "Q".into(),
-                        13 => "K".into(),
-                        n => format!("{n}"),
-                    };
-                    self.text(&rank, cx + 15.0, cy + 26.0, 25.0, ink, 0.5);
+                    self.text(&rank(d.card), cx + 15.0, cy + 26.0, 25.0, ink, 0.5);
                 }
             }
         }
@@ -2050,7 +2108,7 @@ impl App {
                 Spot::Red => ("Red".to_string(), rgb(0xc4261d)),
                 Spot::Black => ("Black".to_string(), rgb(0x26161c)),
                 Spot::Dozen(d) => (format!("{} to {}", d * 12 + 1, d * 12 + 12), rgb(0x2f7d5c)),
-                Spot::Zero => ("0".to_string(), rgb(0x1f8a56)),
+                _ => ("0".to_string(), rgb(0x1f8a56)),
             };
             let mine = self.spot == *spot;
             let hot = !busy && self.over(b);
@@ -2075,41 +2133,43 @@ impl App {
     }
 
     fn draw_reels(&self, x: f32, y: f32) {
-        let spinning = self.game.spin.is_some();
-        // Reels
         for i in 0..3 {
-            let r = Rect::new(x + 28.0 + i as f32 * 112.0, y + 28.0, 104.0, 116.0);
-            rrect(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0, 10.0, BRASS);
-            draw_rectangle(r.x, r.y, r.w, r.h, CREAM);
-            self.fit.clip(Some(r));
-            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-            const GAP: f32 = 104.0;
-            // How many symbols this reel still has to roll before its result lands.
-            let left = match &self.game.spin {
-                Some(s) => {
-                    let rest = (s.stops[i] - s.t).max(0.0);
-                    // Constant speed, with a soft landing over the last moments.
-                    if rest > 0.25 { (rest - 0.125) * 13.0 } else { rest * rest * 26.0 }
-                }
-                None => 0.0,
-            };
-            for n in 0..3 {
-                let k = left.floor() as i32 + n - 1;
-                let sym = if k == 0 { self.reels[i] } else { SYMS[(k + 60).wrapping_mul(7 + i as i32 * 4).wrapping_add(i as i32 * 5) as usize % 6] };
-                symbol(sym, cx, cy + (left - k as f32) * GAP, 1.18, self.symbol_age(sym));
+            self.draw_reel(i, Rect::new(x + 28.0 + i as f32 * 112.0, y + 28.0, 104.0, 116.0), 122.0, 1.18);
+        }
+    }
+    /// One reel. Its result stops in the middle; `gap` is the way from one symbol to the next.
+    fn draw_reel(&self, i: usize, r: Rect, gap: f32, size: f32) {
+        rrect(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0, 10.0, BRASS);
+        draw_rectangle(r.x, r.y, r.w, r.h, CREAM);
+        self.fit.clip(Some(r));
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        // How many symbols this reel still has to roll before its result lands.
+        let left = match &self.game.spin {
+            Some(s) => {
+                let rest = (s.stops[i] - s.t).max(0.0);
+                // Constant speed, with a soft landing over the last moments.
+                if rest > 0.25 { (rest - 0.125) * 13.0 } else { rest * rest * 26.0 }
             }
-            for n in 0..8 {
-                let a = 0.32 * (1.0 - n as f32 / 8.0);
-                draw_rectangle(r.x, r.y + n as f32 * 3.0, r.w, 3.0, fade(INK, a));
-                draw_rectangle(r.x, r.y + r.h - 3.0 - n as f32 * 3.0, r.w, 3.0, fade(INK, a));
-            }
-            self.fit.clip(None);
-            let won = !spinning && self.board.2 > 0 && self.board.1 < 2.5;
-            if won && read_reels(self.reels) != Outcome::Nothing {
-                let pay = self.reels.iter().filter(|s| **s == self.reels[i]).count() > 1;
-                if pay && (self.clock * 8.0).sin() > -0.3 {
-                    draw_rectangle_lines(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 10.0, rgb(0xffe28a));
-                }
+            None => 0.0,
+        };
+        for n in 0..5 {
+            let k = left.floor() as i32 + n - 2;
+            let sym = if k == 0 { self.reels[i] } else { SYMS[(k + 60).wrapping_mul(7 + i as i32 * 4).wrapping_add(i as i32 * 5) as usize % 6] };
+            symbol(sym, cx, cy + (left - k as f32) * gap, size, self.symbol_age(sym));
+        }
+        let edge = r.h / 40.0;
+        for n in 0..8 {
+            let a = 0.32 * (1.0 - n as f32 / 8.0);
+            draw_rectangle(r.x, r.y + n as f32 * edge, r.w, edge, fade(INK, a));
+            draw_rectangle(r.x, r.y + r.h - (n + 1) as f32 * edge, r.w, edge, fade(INK, a));
+        }
+        self.fit.clip(None);
+        let won = self.game.spin.is_none() && self.board.2 > 0 && self.board.1 < 2.5;
+        if won && read_reels(self.reels) != Outcome::Nothing {
+            let pay = self.reels.iter().filter(|s| **s == self.reels[i]).count() > 1;
+            if pay && (self.clock * 8.0).sin() > -0.3 {
+                let high = r.h.min(gap + 12.0);
+                draw_rectangle_lines(r.x - 2.0, cy - high / 2.0 - 2.0, r.w + 4.0, high + 4.0, 10.0, rgb(0xffe28a));
             }
         }
     }
@@ -2140,18 +2200,7 @@ impl App {
             if i % 2 == 0 {
                 draw_rectangle(x + 30.0, ly - 21.0, 800.0, 44.0, rgb(0xf3dcae));
             }
-            let (s, n) = match o {
-                Outcome::Jackpot => (Sym::Coin, 3),
-                Outcome::ThreeBeast => (Sym::Beast, 3),
-                Outcome::ThreeMeteor => (Sym::Meteor, 3),
-                Outcome::ThreeBow => (Sym::Bow, 3),
-                Outcome::ThreeClub => (Sym::Club, 3),
-                Outcome::ThreeSkull => (Sym::Skull, 3),
-                Outcome::PairCoin => (Sym::Coin, 2),
-                Outcome::PairBow => (Sym::Bow, 2),
-                Outcome::PairClub => (Sym::Club, 2),
-                Outcome::Nothing => (Sym::Skull, 0),
-            };
+            let (s, n) = casino::pictures(*o);
             for k in 0..n {
                 symbol(s, x + 64.0 + k as f32 * 44.0, ly + 1.0, 0.5, self.symbol_age(s));
             }
@@ -2197,6 +2246,22 @@ impl App {
                     "Double: bet the same again and take exactly one more card.",
                     "Split: play a pair as two hands, with the same bet on each. Three at most.",
                     "The dealer stands on 17. Good play gets back about 99% over time.",
+                ],
+            )
+        } else if self.parlor == Parlor::Roulette && self.gambling {
+            (
+                "Roulette",
+                vec![
+                    ("One number: 1 of 37", win(Spot::Zero.pays())),
+                    ("A line between two: 2 of 37", win(Spot::Split(1, 2).pays())),
+                    ("The foot of a column: 3 of 37, a corner: 4 of 37", format!("{}, {}", win(Spot::Street(0).pays()), win(Spot::Corner(1).pays()))),
+                    ("A dozen or a row: 12 of 37, the halves: 18 of 37", format!("{}, {}", win(Spot::Dozen(0).pays()), win(Spot::Red.pays()))),
+                ],
+                [
+                    "Put as many chips on the table as you like, then spin.",
+                    "At the foot, on the line between two columns: 6 numbers, pays 5 to 1.",
+                    "The wheel has the numbers 1 to 36 and one green 0.",
+                    "Every bet gets back about 97% over time. Only the swings differ.",
                 ],
             )
         } else if self.parlor == Parlor::Roulette {
@@ -2277,7 +2342,7 @@ impl App {
         }
         self.click = click && !live;
         if self.gambling {
-            self.draw_popup();
+            self.draw_room();
         }
         match self.screen {
             Screen::Home => {}
@@ -2319,6 +2384,10 @@ fn short(n: f32) -> String {
         _ => format!("{:.2}b", n / 1e9),
     }
 }
+/// The light that a hero's power throws over the land.
+fn shine(hero: Hero) -> Color {
+    rgb([0xa9dcff, 0xe0b050, 0xffe28a, 0xffe9c0, 0x54d07a, 0xff9a3c, 0xd9a25c, 0xe0605a, 0xd8b0e8, 0x9fb4e8, 0xe6cf8a][hero as usize])
+}
 /// How tall a unit is drawn, for its health bar.
 fn tall(kind: Kind) -> f32 {
     match kind {
@@ -2331,9 +2400,20 @@ fn tall(kind: Kind) -> f32 {
         Kind::Heavy => 96.0,
         Kind::Balloon => 112.0,
         Kind::Boss => 132.0,
+        Kind::Wrecker => 68.0,
     }
 }
 
+/// What is written on a card.
+fn rank(card: cards::Card) -> String {
+    match card.rank {
+        1 => "A".into(),
+        11 => "J".into(),
+        12 => "Q".into(),
+        13 => "K".into(),
+        n => format!("{n}"),
+    }
+}
 /// Whole gold as it is, anything else with one decimal.
 fn num(gold: f32) -> String {
     if (gold - gold.round()).abs() < 0.05 { short(gold.round()) } else { format!("{gold:.1}") }
@@ -2390,6 +2470,10 @@ async fn main() {
         rested: 0.0,
         popup: false,
         gambling: false,
+        chips: vec![],
+        before: vec![],
+        pockets: vec![],
+        spins: vec![],
         saved: save::get(save::Slot::Run).unwrap_or_default(),
         save_in: 0.0,
         tech_page: 0,
