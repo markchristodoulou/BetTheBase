@@ -1,0 +1,30 @@
+[package]
+name = "bet-the-base"
+version = "0.2.0"
+edition = "2021"
+description = "Endless rounds, towers, a tech tree and a casino. In-game gold only."
+
+[lib]
+name = "sim"
+path = "src/sim.rs"
+
+[[bin]]
+name = "bet-the-base"
+path = "src/main.rs"
+
+[dependencies]
+macroquad = { version = "0.4", features = ["audio"] }
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[features]
+# For testing only: runs the game several times faster.
+fast = []

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bet the Base</title>
+<meta name="claude:search" content="A strategy game that mixes Age of War, Bloons Tower Defense and a casino. Beat endless rounds of tougher enemies along a winding path with nine kinds of troops, towers and castle defences, and spend tech points on a tech tree between rounds. Bet in-game gold on slots, blackjack, baccarat or roulette. Three ages, a home page and saved progress, drawn as a warm cartoon with a red casino panel.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#5a1428;color:#fbeccb;font:18px/1.4 system-ui,sans-serif}
+canvas{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none}
+#msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div id="msg">Setting up the casino...</div>
+<script>var register_plugin; /* the bundle assigns this without declaring it */</script>
+<script src="mq_js_bundle.js"></script>
+<script>
+{
+  const msg = document.getElementById('msg'), canvas = document.getElementById('glcanvas');
+  const fail = e => { console.error(e); msg.hidden = false; msg.style.display = 'grid'; msg.textContent = 'The game could not start in this browser. ' + (e && e.message || ''); };
+  addEventListener('unhandledrejection', e => fail(e.reason));
+  // The game clears this message once its first frame is on screen.
+  miniquad_add_plugin({ name: 'page', version: 1, register_plugin: () => {}, on_init: () => requestAnimationFrame(() => { msg.style.display = 'none'; canvas.focus(); }) });
+  // Saved games. Storage can be blocked, so this falls back to remembering until the page closes.
+  const kept = {}, name = slot => 'bet-the-base-' + ['run', 'best'][slot];
+  const read = slot => { try { return localStorage.getItem(name(slot)) || ''; } catch { return kept[slot] || ''; } };
+  miniquad_add_plugin({ name: 'save', version: 1, on_init: () => {}, register_plugin: imports => {
+    imports.env.save_put = (slot, ptr, len) => {
+      const text = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+      kept[slot] = text;
+      try { localStorage.setItem(name(slot), text); } catch {}
+    };
+    imports.env.save_len = slot => new TextEncoder().encode(read(slot)).length;
+    imports.env.save_get = (slot, ptr, len) => new Uint8Array(wasm_memory.buffer, ptr, len).set(new TextEncoder().encode(read(slot)).subarray(0, len));
+  } });
+  // Compile from bytes, so it works whatever content type the host sends.
+  WebAssembly.compileStreaming = undefined;
+  load('game.wasm');
+}
+</script>
+</body>
+</html>

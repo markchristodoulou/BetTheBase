@@ -1,0 +1,1274 @@
+//! The game itself: rounds, battle, gold and bets. No drawing or sound, so it can be tested headless.
+
+pub mod cards;
+pub mod map;
+pub mod rounds;
+pub mod slots;
+pub mod tech;
+pub mod units;
+
+pub use slots::*;
+pub use units::*;
+
+use cards::{Rules, Stage, Table, TableEvent};
+use std::collections::VecDeque;
+use tech::{Tech, Techs};
+
+/// How far along the path the wall of the player's base stands.
+pub const LANE_L: f32 = 40.0;
+/// How far along the path the wall of the enemy's base stands.
+pub fn lane_r() -> f32 {
+    map::length() - LANE_L
+}
+pub const STEP: f32 = 1.0 / 60.0;
+/// Battle speed compared with the casino's clock, normally and while a bet is running.
+const PACE: f32 = 0.55;
+const PACE_BETTING: f32 = 0.25;
+pub const QUEUE_MAX: usize = 5;
+/// Troops won on the slots may push an army past its limit by this many.
+const EXTRA_MAX: usize = 10;
+const ENEMIES_MAX: usize = 26;
+/// Won or surviving troops that can wait inside the base.
+const BENCH_MAX: usize = 40;
+pub const BASE_HP: f32 = 700.0;
+/// Enough for one tower and a handful of troops, not both in style.
+pub const START_GOLD: f32 = 140.0;
+/// Gold for a kill compared with the enemy's price in the shop.
+const BOUNTY: f32 = 0.6;
+const INCOME: f32 = 2.0;
+/// How much stronger and bigger a champion is.
+const GIANT: f32 = 2.5;
+/// How far a heavy unit's blow reaches past its target.
+const SPLASH: f32 = 56.0;
+/// Where the castle's own weapons fire from.
+pub const WALL: (f32, f32) = (96.0, 196.0);
+/// How far a thrown bomb hurts around its target.
+const BOMB: f32 = 40.0;
+/// What a ram's hits on a base are multiplied by.
+const RAM: f32 = 5.0;
+/// Each tower you already own makes the next one this much dearer.
+const TOWER_MARKUP: f32 = 0.12;
+/// Where the enemy builds, from which round.
+const ENEMY_TOWERS: [(u32, TowerKind, (f32, f32)); 4] = [
+    (4, TowerKind::Spear, (920.0, 200.0)),
+    (8, TowerKind::Tar, (905.0, 262.0)),
+    (12, TowerKind::Boulder, (962.0, 290.0)),
+    (17, TowerKind::Spear, (966.0, 235.0)),
+];
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Side {
+    Player,
+    Enemy,
+}
+impl Side {
+    pub fn dir(self) -> f32 {
+        if self == Side::Player { 1.0 } else { -1.0 }
+    }
+    pub fn idx(self) -> usize {
+        self as usize
+    }
+    pub fn other(self) -> Side {
+        if self == Side::Player { Side::Enemy } else { Side::Player }
+    }
+}
+
+pub struct Tower {
+    pub side: Side,
+    pub kind: TowerKind,
+    pub level: usize,
+    pub at: (f32, f32),
+    pub cooldown: f32,
+    /// Which way it last fired.
+    pub dir: f32,
+    /// Gold sunk into it, for selling.
+    pub spent: f32,
+}
+
+pub struct Unit {
+    pub id: u32,
+    pub side: Side,
+    pub kind: Kind,
+    pub class: Option<Class>,
+    pub age: usize,
+    /// A champion: bigger and stronger.
+    pub giant: bool,
+    /// Distance along the path from the player's door.
+    pub x: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub dmg: f32,
+    pub speed: f32,
+    /// Seconds of tar left on its feet.
+    pub slow: f32,
+    /// Struck by the player's tar, which may burn.
+    tarred: bool,
+    pub cooldown: f32,
+    /// Counts down from 1 after each attack, for the swing animation.
+    pub swing: f32,
+    /// Counts down from 1 after being hit.
+    pub flash: f32,
+    pub walk: f32,
+}
+
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub enum Target {
+    Unit(u32),
+    Base(Side),
+}
+
+pub struct Shot {
+    /// Where it left from on the map. `to_x` is a distance along the path.
+    pub from: (f32, f32),
+    pub to_x: f32,
+    pub target: Target,
+    pub t: f32,
+    pub time: f32,
+    pub dmg: f32,
+    pub age: usize,
+    /// The tower that fired it, if one did.
+    pub tower: Option<TowerKind>,
+    /// A melee blow: lands mid-swing and is never drawn.
+    pub unseen: bool,
+    /// Also hurts everything this close to the target.
+    pub splash: f32,
+    pub slow: f32,
+    pub hits_air: bool,
+    /// Arrows and spears, which shields stop half of.
+    pub light: bool,
+    /// The type of the troop that struck, for strengths and weaknesses. Towers have none.
+    pub by: Option<Class>,
+}
+
+pub struct Meteor {
+    pub x: f32,
+    pub delay: f32,
+    pub dmg: f32,
+}
+
+/// What the castle defends itself with, in the order of `Game::guns`.
+pub const GUNS: [(TowerKind, Tech); 3] =
+    [(TowerKind::Spear, Tech::Archers), (TowerKind::Boulder, Tech::Cannon), (TowerKind::Tar, Tech::Oil)];
+
+/// Things that happened this step, for the view to draw and play sounds for.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// `edge` is above 1 for a hit on a type the attacker beats, below 1 for the reverse.
+    Hit { x: f32, big: bool, edge: f32 },
+    Death { x: f32, side: Side, big: bool },
+    Gold { x: f32, amount: f32 },
+    Boom { x: f32 },
+    Heal { x: f32 },
+    BaseHit(Side),
+    Shoot,
+    Built((f32, f32)),
+    Spawn,
+    SpinStart,
+    /// A card landed or was turned over.
+    Card,
+    /// A blackjack or baccarat hand ended. The result is in `Game::table`.
+    HandOver,
+    ReelStop,
+    Won { outcome: Outcome, bet: f32, age: usize },
+    /// The insurance tech paid back a lost bet.
+    Refund(f32),
+    RoundStart,
+    /// See `Game::report`.
+    RoundEnd,
+    Researched(Tech),
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// Between rounds. The battle stands still, the casino and shops stay open.
+    Break,
+    Battle,
+    Over,
+}
+
+/// How the last round went.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Report {
+    pub round: u32,
+    pub points: u32,
+    pub gold: f32,
+    /// You smashed the enemy base instead of waiting for the wave.
+    pub smashed: bool,
+    /// Your base took no damage.
+    pub flawless: bool,
+}
+
+pub struct Base {
+    pub hp: f32,
+    pub max_hp: f32,
+    /// Free troops waiting to walk out, and whether each is a champion.
+    pub bench: VecDeque<(Kind, bool)>,
+    next: f32,
+}
+impl Base {
+    fn new(hp: f32) -> Base {
+        Base { hp, max_hp: hp, bench: VecDeque::new(), next: 0.0 }
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct Tally {
+    pub bets: u32,
+    pub wagered: f32,
+    pub gold_won: f32,
+    pub units_won: u32,
+    pub kills: u32,
+}
+
+pub struct Game {
+    pub round: u32,
+    pub phase: Phase,
+    pub gold: f32,
+    /// Tech points to spend.
+    pub points: u32,
+    /// How many of them were bought with gold.
+    pub bought: u32,
+    pub techs: Techs,
+    pub bases: [Base; 2],
+    pub units: Vec<Unit>,
+    pub towers: Vec<Tower>,
+    /// Seconds until each of the castle's weapons is ready again.
+    pub guns: [f32; 3],
+    pub shots: Vec<Shot>,
+    pub meteors: Vec<Meteor>,
+    pub queue: VecDeque<Kind>,
+    pub train_t: f32,
+    /// Enemies of this round that have not marched yet.
+    pub wave: VecDeque<Kind>,
+    wave_size: usize,
+    wave_next: f32,
+    pub report: Option<Report>,
+    /// Loaded from before the map changed, with towers paid back.
+    pub moved: bool,
+    pub spin: Option<Spin>,
+    /// The last card hand. It stays here after it ends so it can be shown.
+    pub table: Option<Table>,
+    /// The player's fast forward: 1, 2 or 3.
+    pub speed: f32,
+    /// How fast the battle runs right now.
+    pub pace: f32,
+    /// Battle time that passes this step.
+    dt: f32,
+    /// How much to bet next. Never more than the purse: see `stake`.
+    pub bet: f32,
+    /// Bet the whole purse, however big it is when the bet is placed.
+    pub all_in: bool,
+    /// The insurance tech has not paid out yet this round.
+    insured: bool,
+    pub tally: Tally,
+    pub events: Vec<Event>,
+    /// Seconds of battle this round.
+    pub time: f32,
+    unhurt: bool,
+    next_id: u32,
+    seed: u64,
+    rng: u64,
+}
+
+impl Game {
+    pub fn new(seed: u64) -> Game {
+        let mut g = Game {
+            round: 1,
+            phase: Phase::Break,
+            gold: START_GOLD,
+            points: 1,
+            bought: 0,
+            techs: Techs::default(),
+            bases: [Base::new(BASE_HP), Base::new(rounds::gate(1))],
+            units: vec![],
+            towers: vec![],
+            guns: [0.0; 3],
+            shots: vec![],
+            meteors: vec![],
+            queue: VecDeque::new(),
+            train_t: 0.0,
+            wave: VecDeque::new(),
+            wave_size: 0,
+            wave_next: 0.0,
+            report: None,
+            moved: false,
+            spin: None,
+            table: None,
+            speed: 1.0,
+            pace: PACE,
+            dt: 0.0,
+            bet: 20.0,
+            all_in: false,
+            insured: true,
+            tally: Tally::default(),
+            events: vec![],
+            time: 0.0,
+            unhurt: true,
+            next_id: 1,
+            seed,
+            rng: mix(seed),
+        };
+        g.scout();
+        g
+    }
+
+    /// xorshift64*, returning 0..1.
+    pub fn rand(&mut self) -> f32 {
+        next(&mut self.rng)
+    }
+
+    /// Which form this troop of the player's has reached.
+    pub fn troop_age(&self, kind: Kind) -> usize {
+        self.techs.level(tech::troop(kind)[0]) as usize
+    }
+    pub fn tower_age(&self, kind: TowerKind) -> usize {
+        self.techs.level(tech::tower(kind)[0]) as usize
+    }
+    /// How modern the player is overall. The base and the land follow it, and so do air strikes.
+    pub fn age(&self) -> usize {
+        let forms = KINDS.map(|k| self.troop_age(k)).iter().sum::<usize>() + TOWERS.map(|k| self.tower_age(k)).iter().sum::<usize>();
+        match forms {
+            0..=4 => 0,
+            5..=16 => 1,
+            _ => 2,
+        }
+    }
+    /// The price of a troop in its present form.
+    pub fn price(&self, kind: Kind) -> f32 {
+        stats(kind, self.troop_age(kind)).cost
+    }
+    /// The form a slot result is paid in.
+    pub fn prize_age(&self, o: Outcome) -> usize {
+        slots::prize(o, 0, 20.0).troops.map_or(self.age(), |t| self.troop_age(t.0))
+    }
+    fn tech(&self, t: Tech) -> f32 {
+        self.techs.n(t)
+    }
+
+    // ---- Rounds ----
+
+    /// Draws up this round's wave. The same game always meets the same waves.
+    fn scout(&mut self) {
+        let mut rng = mix(self.seed ^ (self.round as u64 * 7919));
+        self.wave = rounds::wave(self.round, || next(&mut rng)).into();
+        self.wave_size = self.wave.len();
+        self.bases[1].max_hp = rounds::gate(self.round);
+        self.bases[1].hp = self.bases[1].max_hp;
+        let look = rounds::look(self.round);
+        let level = |t: &mut Tower| t.level = look;
+        self.towers.iter_mut().filter(|t| t.side == Side::Enemy).for_each(level);
+        let built = self.towers.iter().filter(|t| t.side == Side::Enemy).count();
+        for (from, kind, at) in ENEMY_TOWERS.into_iter().skip(built) {
+            if self.round >= from {
+                self.towers.push(Tower { side: Side::Enemy, kind, level: look, at, cooldown: 0.0, dir: -1.0, spent: 0.0 });
+            }
+        }
+    }
+
+    pub fn start_round(&mut self) -> bool {
+        if self.phase != Phase::Break {
+            return false;
+        }
+        self.phase = Phase::Battle;
+        self.time = 0.0;
+        self.wave_next = 1.0;
+        self.unhurt = true;
+        self.insured = true;
+        self.events.push(Event::RoundStart);
+        true
+    }
+
+    fn end_round(&mut self, smashed: bool) {
+        let r = self.round;
+        let boss = if r % 10 == 0 { 3 } else { 0 };
+        let points = rounds::points(r) + boss + smashed as u32 + self.unhurt as u32;
+        // Smashing the base also pays part of the bounty on everyone who never marched.
+        let left: f32 = self.wave.iter().map(|k| self.bounty(*k)).sum();
+        let gold = (rounds::purse(r) + if smashed { left * 0.6 } else { 0.0 }).round();
+        self.gold += gold;
+        self.points += points;
+        self.report = Some(Report { round: r, points, gold, smashed, flawless: self.unhurt });
+        // Survivors go home and march again next round.
+        let mut home: Vec<(Kind, bool)> =
+            self.units.iter().filter(|u| u.side == Side::Player).map(|u| (u.kind, u.giant)).collect();
+        home.extend(self.queue.drain(..).map(|k| (k, false)));
+        home.extend(self.bases[0].bench.drain(..));
+        home.truncate(BENCH_MAX);
+        self.bases[0].bench = home.into();
+        self.bases[1].bench.clear();
+        self.train_t = 0.0;
+        self.units.clear();
+        self.shots.clear();
+        self.meteors.clear();
+        let b = &mut self.bases[0];
+        b.hp = (b.hp + b.max_hp * (0.08 + 0.1 * self.techs.n(Tech::Repairs))).min(b.max_hp);
+        self.round += 1;
+        self.scout();
+        self.phase = Phase::Break;
+        self.events.push(Event::RoundEnd);
+    }
+
+    /// Enemies of this round still to beat.
+    pub fn enemies_left(&self) -> usize {
+        self.wave.len() + self.bases[1].bench.len() + self.count(Side::Enemy)
+    }
+
+    // ---- The tech tree ----
+
+    pub fn can_research(&self, t: Tech) -> bool {
+        self.phase != Phase::Over && !self.techs.maxed(t) && self.techs.missing(t).is_none() && self.points >= self.techs.cost(t)
+    }
+    pub fn research(&mut self, t: Tech) -> bool {
+        if !self.can_research(t) {
+            return false;
+        }
+        self.points -= self.techs.cost(t);
+        self.techs.0[t as usize] += 1;
+        if t == Tech::Walls {
+            let b = &mut self.bases[0];
+            b.max_hp += BASE_HP * 0.25;
+            b.hp += BASE_HP * 0.25;
+        }
+        self.events.push(Event::Researched(t));
+        true
+    }
+
+    /// Gold for one more tech point. Dearer every time, so gold always has somewhere to go.
+    pub fn point_price(&self) -> f32 {
+        (15.0 * 1.2f32.powi(self.bought.min(400) as i32)).round() * 10.0
+    }
+    pub fn can_buy_point(&self) -> bool {
+        self.phase != Phase::Over && self.gold >= self.point_price()
+    }
+    pub fn buy_point(&mut self) -> bool {
+        let ok = self.can_buy_point();
+        if ok {
+            self.gold -= self.point_price();
+            self.bought += 1;
+            self.points += 1;
+        }
+        ok
+    }
+
+    // ---- What the player can buy ----
+
+    pub fn count(&self, side: Side) -> usize {
+        self.units.iter().filter(|u| u.side == side).count()
+    }
+    pub fn army_max(&self) -> usize {
+        16 + 2 * self.techs.level(Tech::Barracks) as usize
+    }
+    /// Places taken by everyone you have: on the path, in training and waiting in the base.
+    pub fn army(&self) -> usize {
+        let out = self.units.iter().filter(|u| u.side == Side::Player).map(|u| u.kind);
+        let waiting = self.bases[0].bench.iter().map(|b| b.0);
+        out.chain(self.queue.iter().copied()).chain(waiting).map(places).sum()
+    }
+    /// Whether this troop has joined yet. A new one comes in each of the first rounds.
+    pub fn joined(&self, kind: Kind) -> bool {
+        self.round >= rounds::joins(kind)
+    }
+    pub fn can_buy(&self, kind: Kind) -> bool {
+        self.phase != Phase::Over
+            && self.joined(kind)
+            && self.army() + places(kind) <= self.army_max()
+            && self.queue.len() < QUEUE_MAX
+            && self.gold >= self.price(kind)
+    }
+    pub fn buy(&mut self, kind: Kind) -> bool {
+        if !self.can_buy(kind) {
+            return false;
+        }
+        self.gold -= self.price(kind);
+        if self.phase == Phase::Break {
+            // There is time to train everyone before the next round.
+            let giant = self.lucky_giant(0.0);
+            self.bases[0].bench.push_back((kind, giant));
+            self.events.push(Event::Spawn);
+        } else {
+            self.queue.push_back(kind);
+        }
+        true
+    }
+    /// Health and damage of a troop with every tech applied.
+    pub fn strength(&self, kind: Kind) -> (f32, f32) {
+        let s = stats(kind, self.troop_age(kind));
+        let [_, hit, hide] = tech::troop(kind);
+        (s.hp * (1.0 + 0.2 * self.tech(hide)), s.dmg * (1.0 + 0.2 * self.tech(hit)))
+    }
+    /// How many of a kind wait inside the base.
+    pub fn benched(&self, kind: Kind) -> usize {
+        self.bases[0].bench.iter().filter(|b| b.0 == kind).count()
+    }
+    /// Gold for sending a waiting troop away. Low, so swapping troops costs something.
+    pub fn dismiss_price(&self, kind: Kind) -> f32 {
+        (self.price(kind) * 0.3).floor()
+    }
+    /// Between rounds, makes room for other types. Champions go last.
+    pub fn dismiss(&mut self, kind: Kind) -> bool {
+        let bench = &self.bases[0].bench;
+        let found = bench.iter().position(|b| *b == (kind, false)).or_else(|| bench.iter().position(|b| b.0 == kind));
+        let Some(i) = found.filter(|_| self.phase == Phase::Break) else { return false };
+        self.bases[0].bench.remove(i);
+        self.gold += self.dismiss_price(kind);
+        true
+    }
+    fn lucky_giant(&mut self, extra: f32) -> bool {
+        let chance = 0.08 * self.tech(Tech::Champions) + extra;
+        self.rand() < chance
+    }
+    pub fn train_time(&self, kind: Kind) -> f32 {
+        stats(kind, 0).train * 0.85f32.powf(self.tech(Tech::Drills))
+    }
+
+    /// A player tower with every tech applied.
+    pub fn my_tower(&self, kind: TowerKind, level: usize) -> TowerStats {
+        let s = tower_stats(kind, level);
+        TowerStats {
+            dmg: s.dmg * (1.0 + if kind == TowerKind::Tar { 0.3 } else { 0.2 } * self.tech(tech::tower(kind)[1])),
+            every: s.every / if kind == TowerKind::Spear { 1.0 + 0.12 * self.tech(Tech::QuickHands) } else { 1.0 },
+            splash: s.splash
+                * match kind {
+                    TowerKind::Boulder => 1.0 + 0.2 * self.tech(Tech::BigBlast),
+                    TowerKind::Storm => 1.0 + 0.2 * self.tech(Tech::Chain),
+                    _ => 1.0,
+                },
+            range: s.range * (1.0 + 0.08 * self.tech(Tech::Reach)),
+            ..s
+        }
+    }
+    pub fn tower_known(&self, kind: TowerKind) -> bool {
+        kind != TowerKind::Storm || self.techs.level(Tech::Storm) > 0
+    }
+    pub fn tower_cost(&self, kind: TowerKind) -> f32 {
+        let owned = self.towers.iter().filter(|t| t.side == Side::Player).count() as f32;
+        let full = tower_stats(kind, self.tower_age(kind)).cost * (1.0 + TOWER_MARKUP * owned);
+        (full * (1.0 - 0.08 * self.tech(Tech::Masons)) / 5.0).round() * 5.0
+    }
+    pub fn can_tower(&self, kind: TowerKind) -> bool {
+        self.phase != Phase::Over && self.tower_known(kind) && self.gold >= self.tower_cost(kind)
+    }
+    pub fn free_spot(&self, at: (f32, f32)) -> bool {
+        map::buildable(at) && self.towers.iter().all(|t| map::dist(t.at, at) > 32.0)
+    }
+    pub fn build(&mut self, kind: TowerKind, at: (f32, f32)) -> bool {
+        if !self.can_tower(kind) || !self.free_spot(at) {
+            return false;
+        }
+        let spent = self.tower_cost(kind);
+        self.gold -= spent;
+        self.towers.push(Tower { side: Side::Player, kind, level: self.tower_age(kind), at, cooldown: 0.5, dir: 1.0, spent });
+        self.events.push(Event::Built(at));
+        true
+    }
+    /// Price to bring tower `i` up to its latest form, or None when it already is.
+    pub fn upgrade_cost(&self, i: usize) -> Option<f32> {
+        let t = self.towers.get(i)?;
+        let age = self.tower_age(t.kind);
+        (t.side == Side::Player && t.level < age)
+            .then(|| tower_stats(t.kind, age).cost - tower_stats(t.kind, t.level).cost)
+    }
+    pub fn upgrade(&mut self, i: usize) -> bool {
+        let Some(cost) = self.upgrade_cost(i).filter(|c| self.phase != Phase::Over && self.gold >= *c) else {
+            return false;
+        };
+        self.gold -= cost;
+        self.towers[i].level = self.tower_age(self.towers[i].kind);
+        self.towers[i].spent += cost;
+        self.events.push(Event::Built(self.towers[i].at));
+        true
+    }
+    pub fn sell_price(&self, i: usize) -> f32 {
+        self.towers.get(i).map_or(0.0, |t| (t.spent * 0.6).round())
+    }
+    pub fn sell(&mut self, i: usize) -> bool {
+        let ok = self.phase != Phase::Over && self.towers.get(i).is_some_and(|t| t.side == Side::Player);
+        if ok {
+            self.gold += self.sell_price(i);
+            self.towers.remove(i);
+        }
+        ok
+    }
+
+    // ---- The casino ----
+
+    /// Whether a bet is running. Only one can run at a time.
+    pub fn betting(&self) -> bool {
+        self.spin.is_some() || self.table.as_ref().is_some_and(|t| t.stage != Stage::Done)
+    }
+    /// Whether the chosen bet can be placed now, on any game.
+    pub fn can_bet(&self) -> bool {
+        self.phase != Phase::Over && !self.betting() && self.stake() >= 1.0
+    }
+    /// The bet that would be placed right now, in whole gold.
+    pub fn stake(&self) -> f32 {
+        let purse = self.gold.floor().max(0.0);
+        if self.all_in { purse } else { self.bet.clamp(1.0, purse.max(1.0)).min(purse) }
+    }
+    /// Takes the stake out of the purse. All in only lasts for one bet.
+    fn place_bet(&mut self) -> f32 {
+        let bet = self.stake();
+        self.all_in = false;
+        self.gold -= bet;
+        self.tally.bets += 1;
+        self.tally.wagered += bet;
+        bet
+    }
+    /// The most the insurance tech pays back this round.
+    pub fn insurance(&self) -> f32 {
+        (50.0 * self.tech(Tech::Insurance) * rounds::wealth(self.round)).round()
+    }
+    fn lost(&mut self, bet: f32) {
+        let back = self.insurance().min(bet);
+        if self.insured && back > 0.0 {
+            self.insured = false;
+            self.gold += back;
+            self.events.push(Event::Refund(back));
+        }
+    }
+
+    pub fn start_spin(&mut self) -> bool {
+        if !self.can_bet() {
+            return false;
+        }
+        let bet = self.place_bet();
+        let charm = self.techs.level(Tech::Charm);
+        let rng = &mut self.rng;
+        let mut rand = || next(rng);
+        let outcome = slots::roll(charm, &mut rand);
+        let reels = slots::reels_for(outcome, &mut rand);
+        // Two matching reels make the last one hang a little longer.
+        let last = if reels[0] == reels[1] { 3.6 } else { 2.7 };
+        self.spin = Some(Spin { t: 0.0, stops: [1.1, 1.9, last], reels, outcome, bet, age: self.prize_age(outcome) });
+        self.events.push(Event::SpinStart);
+        true
+    }
+    pub fn start_hand(&mut self, rules: Rules) -> bool {
+        if !self.can_bet() {
+            return false;
+        }
+        let bet = self.place_bet();
+        self.table = Some(Table::new(rules, bet, || self.rand()));
+        true
+    }
+    pub fn hit(&mut self) -> bool {
+        self.play_card(Table::hit)
+    }
+    pub fn stand(&mut self) -> bool {
+        self.phase != Phase::Over && self.table.as_mut().is_some_and(Table::stand)
+    }
+    pub fn can_double(&self) -> bool {
+        self.phase != Phase::Over && self.table.as_ref().is_some_and(|t| t.can_double() && self.gold >= t.bet)
+    }
+    pub fn double(&mut self) -> bool {
+        if !self.can_double() {
+            return false;
+        }
+        let extra = self.table.as_ref().map_or(0.0, |t| t.bet);
+        self.gold -= extra;
+        self.tally.wagered += extra;
+        self.play_card(Table::double)
+    }
+    fn play_card(&mut self, act: fn(&mut Table) -> bool) -> bool {
+        let ok = self.phase != Phase::Over && self.table.as_mut().is_some_and(act);
+        if ok {
+            self.events.push(Event::Card);
+        }
+        ok
+    }
+
+    fn pay(&mut self, outcome: Outcome, bet: f32, age: usize) {
+        let prize = prize(outcome, age, bet);
+        self.gold += prize.gold;
+        self.tally.gold_won += prize.gold;
+        if let Some((kind, count)) = prize.troops {
+            self.tally.units_won += count as u32;
+            for _ in 0..count {
+                let giant = self.lucky_giant(0.2 * self.tech(Tech::HighRollers));
+                if self.bases[0].bench.len() < BENCH_MAX {
+                    self.bases[0].bench.push_back((kind, giant));
+                }
+            }
+        }
+        self.bases[1].bench.extend(std::iter::repeat_n((Kind::Melee, false), prize.foes));
+        if prize.hits > 0 {
+            // A strike won between rounds waits for the next one.
+            let mut xs: Vec<f32> = self.units.iter().filter(|u| u.side == Side::Enemy).map(|u| u.x).collect();
+            xs.push(lane_r());
+            for i in 0..prize.hits.min(60usize.saturating_sub(self.meteors.len())) {
+                let pick = xs[(self.rand() * xs.len() as f32) as usize];
+                let x = pick + (self.rand() - 0.5) * 50.0;
+                self.meteors.push(Meteor { x, delay: 0.5 + i as f32 * 0.14, dmg: prize.hit_dmg });
+            }
+        }
+        if outcome == Outcome::Nothing {
+            self.lost(bet);
+        }
+        self.events.push(Event::Won { outcome, bet, age });
+    }
+
+    fn spin_step(&mut self) {
+        let Some(s) = &mut self.spin else { return };
+        let before = s.t;
+        s.t += STEP;
+        for stop in s.stops {
+            if before < stop && s.t >= stop {
+                self.events.push(Event::ReelStop);
+            }
+        }
+        if s.t >= s.stops[2] + 0.15 {
+            let (o, bet, age) = (s.outcome, s.bet, s.age);
+            self.spin = None;
+            self.pay(o, bet, age);
+        }
+    }
+    fn table_step(&mut self) {
+        let Some(t) = &mut self.table else { return };
+        match t.step() {
+            Some(TableEvent::Card) => self.events.push(Event::Card),
+            Some(TableEvent::Settled) => {
+                let (back, bet) = (t.back, t.bet);
+                self.gold += back;
+                self.tally.gold_won += back;
+                if back <= 0.0 {
+                    self.lost(bet);
+                }
+                self.events.push(Event::HandOver);
+            }
+            None => {}
+        }
+    }
+
+    // ---- The clock ----
+
+    pub fn step(&mut self) {
+        if self.phase == Phase::Over {
+            return;
+        }
+        // The casino runs on real time. The battle runs slower, and slower still during a bet.
+        self.spin_step();
+        self.table_step();
+        if self.phase != Phase::Battle {
+            return;
+        }
+        let want = if self.betting() { PACE_BETTING } else { PACE * self.speed };
+        self.pace += (want - self.pace) * STEP * 4.0;
+        self.dt = STEP * self.pace;
+        self.time += self.dt;
+        self.gold += self.income() * self.dt;
+        self.train();
+        self.march();
+        self.release();
+        self.towers_step();
+        self.castle_step();
+        self.move_units();
+        self.support();
+        self.fly_shots();
+        self.fall_meteors();
+        self.bury_dead();
+        if self.bases[0].hp <= 0.0 {
+            self.phase = Phase::Over;
+        } else if self.bases[1].hp <= 0.0 {
+            self.end_round(true);
+        } else if self.enemies_left() == 0 {
+            self.end_round(false);
+        }
+    }
+
+    /// Gold each battle second.
+    pub fn income(&self) -> f32 {
+        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes))
+    }
+
+    fn train(&mut self) {
+        let Some(&kind) = self.queue.front() else {
+            self.train_t = 0.0;
+            return;
+        };
+        self.train_t += self.dt;
+        if self.train_t >= self.train_time(kind) {
+            self.train_t = 0.0;
+            self.queue.pop_front();
+            let giant = self.lucky_giant(0.0);
+            self.spawn(Side::Player, kind, giant);
+        }
+    }
+
+    /// Sends the wave out one by one.
+    fn march(&mut self) {
+        self.wave_next -= self.dt;
+        if self.wave_next <= 0.0 && self.count(Side::Enemy) < ENEMIES_MAX {
+            if let Some(kind) = self.wave.pop_front() {
+                self.wave_next = rounds::gap(self.round, self.wave_size) * (0.6 + 0.8 * self.rand());
+                self.spawn(Side::Enemy, kind, false);
+            }
+        }
+    }
+
+    /// Lets waiting troops walk out of both bases.
+    fn release(&mut self) {
+        let room = [self.army_max() + EXTRA_MAX, ENEMIES_MAX];
+        for side in [Side::Player, Side::Enemy] {
+            let crowded = self.count(side) >= room[side.idx()];
+            let b = &mut self.bases[side.idx()];
+            b.next -= self.dt;
+            if b.next <= 0.0 && !crowded {
+                if let Some((kind, giant)) = b.bench.pop_front() {
+                    b.next = 0.4;
+                    self.spawn(side, kind, giant);
+                }
+            }
+        }
+    }
+
+    pub fn spawn(&mut self, side: Side, kind: Kind, giant: bool) {
+        let mine = side == Side::Player;
+        let age = if mine { self.troop_age(kind) } else { rounds::look(self.round) };
+        let s = enemy_stats(kind);
+        let big = if giant { GIANT } else { 1.0 };
+        let (hp, dmg, speed) = if mine {
+            let (hp, dmg) = self.strength(kind);
+            (hp, dmg, 1.0)
+        } else {
+            let p = rounds::power(self.round);
+            (s.hp * p, s.dmg * p, rounds::haste(self.round))
+        };
+        let hp = hp * big;
+        self.next_id += 1;
+        self.units.push(Unit {
+            id: self.next_id,
+            side,
+            kind,
+            class: rounds::class_of(kind, self.round),
+            age,
+            giant,
+            x: if mine { LANE_L - 36.0 } else { lane_r() + 36.0 },
+            hp,
+            max_hp: hp,
+            dmg: dmg * big,
+            speed: s.speed * speed,
+            slow: 0.0,
+            tarred: false,
+            cooldown: 0.0,
+            swing: 0.0,
+            flash: 0.0,
+            walk: 0.0,
+        });
+        if mine {
+            self.events.push(Event::Spawn);
+        }
+    }
+
+    fn towers_step(&mut self) {
+        let foe_power = rounds::power(self.round);
+        for i in 0..self.towers.len() {
+            self.towers[i].cooldown -= self.dt;
+            if self.towers[i].cooldown > 0.0 {
+                continue;
+            }
+            let t = &self.towers[i];
+            let s = if t.side == Side::Player {
+                self.my_tower(t.kind, t.level)
+            } else {
+                let s = tower_stats(t.kind, 0);
+                TowerStats { dmg: s.dmg * foe_power, ..s }
+            };
+            // Aim at whoever has walked furthest. Tar prefers someone not slowed yet.
+            let target = self
+                .units
+                .iter()
+                .filter(|u| u.side != t.side && (s.hits_air || !flies(u.kind)) && map::dist(map::at(u.x), t.at) < s.range)
+                .max_by(|a, b| {
+                    let rank = |u: &Unit| u.x * u.side.dir() - if s.slow > 0.0 && u.slow > 0.3 { 9999.0 } else { 0.0 };
+                    rank(a).total_cmp(&rank(b))
+                });
+            if let Some(u) = target {
+                let shot = Shot {
+                    from: (t.at.0, t.at.1 - 26.0),
+                    to_x: u.x,
+                    target: Target::Unit(u.id),
+                    t: 0.0,
+                    time: match t.kind {
+                        TowerKind::Spear => 0.22,
+                        TowerKind::Storm => 0.12,
+                        _ => 0.45,
+                    },
+                    dmg: s.dmg,
+                    age: t.level,
+                    tower: Some(t.kind),
+                    unseen: false,
+                    splash: s.splash,
+                    slow: s.slow,
+                    hits_air: s.hits_air,
+                    light: t.kind == TowerKind::Spear,
+                    by: None,
+                };
+                let dir = if map::at(u.x).0 < t.at.0 { -1.0 } else { 1.0 };
+                self.shots.push(shot);
+                self.towers[i].cooldown = s.every;
+                self.towers[i].dir = dir;
+                self.events.push(Event::Shoot);
+            }
+        }
+    }
+
+    /// One of the castle's weapons with every tech applied, or None while it has not been learned.
+    pub fn gun(&self, i: usize) -> Option<TowerStats> {
+        let (kind, tech) = GUNS[i];
+        let level = self.techs.level(tech);
+        let (dmg, every, range, splash) = match kind {
+            TowerKind::Spear => (12.0, 0.7 / (1.0 + 0.15 * self.tech(Tech::Volley)), 215.0, 0.0),
+            TowerKind::Boulder => (34.0, 2.4, 260.0, 50.0 * (1.0 + 0.2 * self.tech(Tech::Grapeshot))),
+            _ => (26.0, 2.6, 80.0, 46.0),
+        };
+        let power = 1.4f32.powi(level.min(60) as i32 - 1);
+        (level > 0).then(|| TowerStats { dmg: dmg * power, every, range, splash, ..tower_stats(kind, 0) })
+    }
+    /// The castle shoots at whoever is closest to its gate.
+    fn castle_step(&mut self) {
+        for i in 0..GUNS.len() {
+            self.guns[i] -= self.dt;
+            let Some(s) = self.gun(i).filter(|_| self.guns[i] <= 0.0) else { continue };
+            let kind = GUNS[i].0;
+            // Oil only pours on whoever stands at the gate.
+            let near = |u: &&Unit| u.side == Side::Enemy && (s.hits_air || !flies(u.kind)) && if kind == TowerKind::Tar { u.x < LANE_L + s.range } else { map::dist(map::at(u.x), WALL) < s.range };
+            let Some(u) = self.units.iter().filter(near).min_by(|a, b| a.x.total_cmp(&b.x)) else { continue };
+            self.shots.push(Shot {
+                from: if kind == TowerKind::Tar { (118.0, 246.0) } else { WALL },
+                to_x: u.x,
+                target: Target::Unit(u.id),
+                t: 0.0,
+                time: if kind == TowerKind::Spear { 0.3 } else { 0.5 },
+                dmg: s.dmg,
+                age: self.age(),
+                tower: Some(kind),
+                unseen: false,
+                splash: s.splash,
+                slow: s.slow,
+                hits_air: s.hits_air,
+                light: kind == TowerKind::Spear,
+                by: None,
+            });
+            self.guns[i] = s.every;
+            self.events.push(Event::Shoot);
+        }
+    }
+
+    fn move_units(&mut self) {
+        let frenzy = 1.0 + 0.15 * self.tech(Tech::Frenzy);
+        let quake = 1.0 + 0.3 * self.tech(Tech::Quake);
+        let twice = 0.15 * self.tech(Tech::DoubleShot);
+        let blast = 1.0 + 0.2 * self.tech(Tech::BigBombs);
+        let crush = 0.1 * self.tech(Tech::Crush);
+        let ram = RAM * (1.0 + 0.25 * self.tech(Tech::IronHead));
+        let mut rng = self.rng;
+        let snapshot: Vec<(u32, Side, Kind, f32, f32)> =
+            self.units.iter().map(|u| (u.id, u.side, u.kind, u.x, enemy_stats(u.kind).half)).collect();
+        for u in &mut self.units {
+            let s = enemy_stats(u.kind);
+            let dir = u.side.dir();
+            u.cooldown -= self.dt;
+            u.swing = (u.swing - self.dt * 3.0).max(0.0);
+            u.flash = (u.flash - self.dt * 6.0).max(0.0);
+            u.slow = (u.slow - self.dt).max(0.0);
+            let speed = u.speed * if u.slow > 0.0 { 0.5 } else { 1.0 };
+            let shoots = shoots(u.kind);
+
+            // Closest thing to fight: an enemy unit, or else their base.
+            let wall = if u.side == Side::Player { lane_r() } else { LANE_L };
+            let mut foe = ((wall - u.x) * dir - s.half, Target::Base(u.side.other()), wall);
+            let mut room = f32::MAX;
+            for &(id, side, kind, x, half) in &snapshot {
+                // Flyers ignore everyone but the base, and only shooters can reach them.
+                if flies(u.kind) || (flies(kind) && (side == u.side || !shoots)) {
+                    continue;
+                }
+                let ahead = (x - u.x) * dir;
+                let gap = ahead - half - s.half;
+                if side != u.side {
+                    if ahead > -half && gap < foe.0 {
+                        foe = (gap, Target::Unit(id), x);
+                    }
+                } else if id != u.id && (ahead > 0.0 || (ahead == 0.0 && id < u.id)) {
+                    // Fighters may walk past their own shooters.
+                    if shoots || !units::shoots(kind) {
+                        room = room.min(gap);
+                    }
+                }
+            }
+            if foe.0 <= s.range {
+                if u.cooldown <= 0.0 {
+                    let mine = u.side == Side::Player;
+                    u.cooldown = s.every / if mine && u.kind == Kind::Melee { frenzy } else { 1.0 };
+                    u.swing = 1.0;
+                    // Only the player has bombers, strongmen and rams, and only they have skills.
+                    let force = match u.kind {
+                        Kind::Ranged if mine && next(&mut rng) < twice => 2.0,
+                        Kind::Strong if next(&mut rng) < crush => 3.0,
+                        Kind::Ram if matches!(foe.1, Target::Base(_)) => ram,
+                        _ => 1.0,
+                    };
+                    let from = map::at(u.x);
+                    self.shots.push(Shot {
+                        from: (from.0, from.1 - 26.0),
+                        to_x: foe.2,
+                        target: foe.1,
+                        t: 0.0,
+                        time: if shoots { 0.15 + foe.0.max(0.0) / 420.0 } else { 0.12 },
+                        dmg: u.dmg * force,
+                        age: u.age,
+                        tower: None,
+                        unseen: !shoots,
+                        splash: match u.kind {
+                            Kind::Heavy if mine => SPLASH * quake,
+                            Kind::Heavy | Kind::Boss => SPLASH,
+                            Kind::Bomber => BOMB * blast,
+                            _ => 0.0,
+                        },
+                        slow: 0.0,
+                        hits_air: shoots,
+                        light: shoots && u.kind != Kind::Bomber,
+                        by: u.class,
+                    });
+                    if shoots {
+                        self.events.push(Event::Shoot);
+                    }
+                }
+            } else if room > 5.0 {
+                u.x += dir * speed * self.dt;
+                u.walk += speed * self.dt;
+            }
+        }
+        self.rng = rng;
+    }
+
+    /// Shamans and healers heal, spiked walls and burning tar hurt.
+    fn support(&mut self) {
+        // Share of its health that someone near them gets back each second
+        let herbs = 0.03 * (1.0 + 0.25 * self.tech(Tech::Herbs));
+        let heals = |u: &Unit| match u.kind {
+            Kind::Shaman => Some((u.x, u.side, 0.05)),
+            Kind::Healer => Some((u.x, u.side, herbs)),
+            _ => None,
+        };
+        let healers: Vec<(f32, Side, f32)> = self.units.iter().filter_map(heals).collect();
+        let spikes = 0.03 * self.tech(Tech::Thorns) * self.dt;
+        let burn = 0.01 * self.tech(Tech::Burning) * self.dt;
+        let sparkle = (self.time / 0.8) as u32 != ((self.time - self.dt) / 0.8) as u32;
+        for u in &mut self.units {
+            if u.hp <= 0.0 {
+                continue;
+            }
+            let near = healers.iter().filter(|h| h.1 == u.side && (h.0 - u.x).abs() < 85.0).take(3).map(|h| h.2).sum::<f32>();
+            if near > 0.0 && u.hp < u.max_hp {
+                let boss = if u.kind == Kind::Boss { 0.3 } else { 1.0 };
+                u.hp = (u.hp + u.max_hp * near * boss * self.dt).min(u.max_hp);
+                if sparkle {
+                    self.events.push(Event::Heal { x: u.x });
+                }
+            }
+            if u.tarred && u.slow > 0.0 {
+                u.hp -= u.max_hp * burn * if u.kind == Kind::Boss { 0.2 } else { 1.0 };
+            }
+            if u.side == Side::Enemy && u.x < LANE_L + 60.0 {
+                u.hp -= u.max_hp * spikes;
+            }
+        }
+    }
+
+    fn fly_shots(&mut self) {
+        let mut flying = std::mem::take(&mut self.shots);
+        for s in &mut flying {
+            if let Target::Unit(id) = s.target {
+                if let Some(u) = self.units.iter().find(|u| u.id == id) {
+                    s.to_x = u.x;
+                }
+            }
+            s.t += self.dt / s.time;
+            if s.t >= 1.0 {
+                self.land(s);
+            }
+        }
+        flying.retain(|s| s.t < 1.0);
+        self.shots = flying;
+    }
+
+    fn land(&mut self, s: &Shot) {
+        match s.target {
+            Target::Unit(id) => {
+                let Some(side) = self.units.iter().find(|u| u.id == id).map(|u| u.side) else { return };
+                let mut told = 1.0;
+                let dodge = 0.1 * self.tech(Tech::Dodge);
+                let thick = 1.0 - 0.08 * self.tech(Tech::ThickShield);
+                let mut rng = self.rng;
+                for u in self.units.iter_mut().filter(|u| u.side == side) {
+                    let direct = u.id == id;
+                    let near = (u.x - s.to_x).abs() < s.splash && (s.hits_air || !flies(u.kind));
+                    if direct || near {
+                        if u.kind == Kind::Scout && next(&mut rng) < dodge {
+                            continue;
+                        }
+                        let shield = if s.light && shielded(u.kind) { 0.5 } else { 1.0 } * if u.kind == Kind::Guard { thick } else { 1.0 };
+                        let edge = edge(s.by, u.class);
+                        if direct {
+                            told = edge;
+                        }
+                        u.hp -= s.dmg * shield * edge * if direct { 1.0 } else { 0.6 };
+                        u.flash = 1.0;
+                        u.tarred |= s.slow > 0.0 && side == Side::Enemy;
+                        // Warlords are too heavy for tar to hold as long.
+                        u.slow = u.slow.max(if u.kind == Kind::Boss { s.slow * 0.4 } else { s.slow });
+                    }
+                }
+                self.rng = rng;
+                self.events.push(Event::Hit { x: s.to_x, big: s.splash > 0.0, edge: told });
+            }
+            Target::Base(side) => {
+                let gate = if side == Side::Player { 1.0 - 0.08 * self.tech(Tech::IronGate) } else { 1.0 };
+                self.bases[side.idx()].hp -= s.dmg * 1.4 * gate;
+                self.unhurt &= side == Side::Enemy;
+                self.events.push(Event::BaseHit(side));
+            }
+        }
+    }
+
+    fn fall_meteors(&mut self) {
+        let mut booms = vec![];
+        for m in &mut self.meteors {
+            m.delay -= self.dt;
+            if m.delay <= 0.0 {
+                booms.push((m.x, m.dmg));
+            }
+        }
+        self.meteors.retain(|m| m.delay > 0.0);
+        for (x, dmg) in booms {
+            for u in self.units.iter_mut().filter(|u| u.side == Side::Enemy && (u.x - x).abs() < 60.0) {
+                u.hp -= dmg;
+                u.flash = 1.0;
+            }
+            if x > lane_r() - 60.0 {
+                self.bases[1].hp -= dmg * 0.6;
+            }
+            self.events.push(Event::Boom { x });
+        }
+    }
+
+    /// Gold for killing an enemy this round.
+    fn bounty(&self, kind: Kind) -> f32 {
+        base_cost(kind) * BOUNTY * rounds::wealth(self.round) * (1.0 + 0.1 * self.tech(Tech::Bounties))
+    }
+    fn bury_dead(&mut self) {
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            if u.hp > 0.0 {
+                continue;
+            }
+            let big = u.giant || matches!(u.kind, Kind::Heavy | Kind::Strong | Kind::Ram | Kind::Boss);
+            self.events.push(Event::Death { x: u.x, side: u.side, big });
+            if u.side == Side::Enemy {
+                let (x, amount) = (u.x, self.bounty(u.kind).round().max(1.0));
+                self.gold += amount;
+                self.tally.kills += 1;
+                self.events.push(Event::Gold { x, amount });
+            }
+        }
+        self.units.retain(|u| u.hp > 0.0);
+    }
+
+    // ---- Saving ----
+
+    /// The game as text. Only meant for the breaks between rounds, when nobody is on the path.
+    pub fn save(&self) -> String {
+        let join = |v: Vec<String>| v.join(",");
+        let towers = self.towers.iter().filter(|t| t.side == Side::Player).map(|t| {
+            format!("{}:{}:{}:{}:{}", t.kind as usize, t.level, t.at.0, t.at.1, t.spent)
+        });
+        let bench = self.bases[0].bench.iter().map(|(k, g)| format!("{}:{}", *k as usize, *g as u8));
+        // A bet that is still running is handed back.
+        let table = self.table.as_ref().filter(|t| t.stage != Stage::Done).map_or(0.0, |t| t.bet);
+        let held = self.spin.as_ref().map_or(0.0, |s| s.bet) + table;
+        let t = &self.tally;
+        [
+            "save 2".to_string(),
+            format!("seed {}", self.seed),
+            format!("round {}", self.round),
+            format!("gold {}", self.gold + held),
+            format!("points {}", self.points),
+            format!("bought {}", self.bought),
+            format!("hp {}", self.bases[0].hp),
+            format!("bet {}", self.bet),
+            format!("foes {}", self.bases[1].bench.len()),
+            format!("techs {}", self.techs.save()),
+            format!("towers {}", join(towers.collect())),
+            format!("bench {}", join(bench.collect())),
+            format!("tally {},{},{},{},{}", t.bets, t.wagered, t.gold_won, t.units_won, t.kills),
+        ]
+        .join("\n")
+    }
+
+    /// Reads a saved game. Anything unreadable gives None rather than a broken game.
+    pub fn load(text: &str, rng: u64) -> Option<Game> {
+        let get = |key: &str| {
+            text.lines().find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix(' ').or(v.is_empty().then_some(""))))
+        };
+        let num = |key: &str| get(key)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+        // Version 1 had another path and one age for everything.
+        let old = match get("save")? {
+            "1" => true,
+            "2" => false,
+            _ => return None,
+        };
+        let mut g = Game::new(get("seed")?.parse().ok()?);
+        g.rng = mix(rng);
+        g.round = get("round")?.parse::<u32>().ok().filter(|r| (1..100_000).contains(r))?;
+        g.gold = num("gold")?;
+        g.points = get("points")?.parse().ok()?;
+        g.bought = get("bought")?.parse().ok()?;
+        g.techs = Techs::load(get("techs")?)?;
+        g.bases[0].max_hp = BASE_HP * (1.0 + 0.25 * g.techs.n(Tech::Walls));
+        g.bases[0].hp = num("hp")?.clamp(1.0, g.bases[0].max_hp);
+        g.bet = num("bet")?.max(1.0);
+        for t in get("towers")?.split(',').filter(|t| !t.is_empty()) {
+            let v: Vec<f32> = t.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+            let [kind, level, x, y, spent] = v[..] else { return None };
+            let kind = *TOWERS.get(kind as usize)?;
+            let level = (level as usize).min(AGES - 1);
+            if old || !map::buildable((x, y)) {
+                // The map has changed since, so towers in the way are paid back to be placed again.
+                g.gold += spent;
+                g.moved = true;
+                continue;
+            }
+            g.towers.push(Tower { side: Side::Player, kind, level, at: (x, y), cooldown: 0.0, dir: 1.0, spent });
+        }
+        for b in get("bench")?.split(',').filter(|b| !b.is_empty()) {
+            let (k, giant) = b.split_once(':')?;
+            g.bases[0].bench.push_back((*KINDS.get(k.parse::<usize>().ok()?)?, giant == "1"));
+        }
+        let foes = (num("foes")? as usize).min(BENCH_MAX);
+        g.bases[1].bench.extend(std::iter::repeat_n((Kind::Melee, false), foes));
+        let t: Vec<f32> = get("tally")?.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        if let [bets, wagered, gold_won, units_won, kills] = t[..] {
+            g.tally = Tally { bets: bets as u32, wagered, gold_won, units_won: units_won as u32, kills: kills as u32 };
+        }
+        g.scout();
+        Some(g)
+    }
+}
+
+fn mix(seed: u64) -> u64 {
+    let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for _ in 0..8 {
+        next(&mut s);
+    }
+    s
+}
+fn next(s: &mut u64) -> f32 {
+    *s ^= *s >> 12;
+    *s ^= *s << 25;
+    *s ^= *s >> 27;
+    (s.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+#[cfg(test)]
+mod tests;

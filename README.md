@@ -1,0 +1,61 @@
+# Bet the Base
+
+A war game with a winding path, towers and a casino in your base.
+It mixes Age of War, Bloons Tower Defense, slots, blackjack, baccarat and roulette.
+Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop and tower.
+All gold is in-game only.
+
+Play it in your browser: https://markchristodoulou.github.io/BetTheBase/
+
+## Run it
+
+- Install Rust from https://rustup.rs, then run `cargo run --release` in this folder.
+- `./build-web.sh` makes the browser version in `dist/web`. It needs `rustup target add wasm32-unknown-unknown`.
+- `cargo test --release balance -- --nocapture` has bots play whole games and prints the round each plan loses in.
+
+## Troop types
+
+Fighters beat shooters, shooters beat heavies, and heavies beat fighters: twice the damage one way, half the other.
+There are nine troops, three of each type, and a new one joins in each of rounds 2 to 6:
+
+- Fighters: clubber (all-round), scout (cheap and very fast), shield bearer (stops arrows).
+- Shooters: slinger (long reach), herbalist (heals), fire thrower (hits groups).
+- Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), log ram (breaks bases, 2 places).
+
+Every troop has its own three forms and a skill in the tech tree.
+Between rounds, the minus on a troop card sends one home for a little gold.
+
+## Castle defences
+
+The Castle page of the tech tree arms your base: archers on the wall, a cannon, and boiling oil at the gate.
+Each can be levelled without limit. Thick walls, an iron gate, repairs and spikes keep it standing longer.
+
+## Controls
+
+Everything can be clicked. To place a tower, pick its card, then click beside the path on your land, left of the wild land in the middle.
+Click a tower to upgrade or sell it.
+
+- 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel.
+- Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x).
+- C: change casino game. Space: spin or deal. O: odds.
+- Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
+- Blackjack: H hit, S stand, D double. Baccarat and roulette: A changes what you bet on.
+- P: pause. M: mute.
+
+## Where things are
+
+- `src/units.rs`: every troop, enemy and tower with its numbers. Start here to tune the game.
+- `src/rounds.rs`: what each round sends, how fast enemies grow, and what a round pays.
+- `src/tech.rs`: the tech tree, with prices and limits.
+- `src/slots.rs`: slot machine odds and prizes.
+- `src/sim.rs`: the rules that tie it together: battle, gold, bets, saving. `src/tests.rs` checks them.
+- `src/cards.rs`: blackjack, baccarat and roulette.
+- `src/map.rs`: the path and where towers may stand.
+- `src/art.rs`: the pictures, drawn in code.
+- `src/audio.rs`: the sounds, made in code.
+- `src/main.rs`: window, battle screen, casino and effects. `src/pages.rs`: home page, tech tree and other pages.
+- `.github/workflows/pages.yml`: tests the game and publishes the browser version on every push.
+- `src/save.rs`: keeps your run and best round (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).
+
+The font is Lilita One, under the SIL Open Font License (see `assets/LilitaOne-OFL.txt`).
+`web/mq_js_bundle.js` comes from macroquad (MIT or Apache-2.0).

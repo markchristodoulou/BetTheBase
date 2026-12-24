@@ -1,0 +1,51 @@
+//! Keeps the run and the best round between visits: a small folder on a computer, the browser's own storage on the web.
+
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Run,
+    Best,
+}
+
+#[cfg(target_arch = "wasm32")]
+mod store {
+    // These live in web/index.html.
+    extern "C" {
+        fn save_put(slot: u32, text: *const u8, len: u32);
+        fn save_len(slot: u32) -> u32;
+        fn save_get(slot: u32, into: *mut u8, len: u32);
+    }
+    pub fn put(slot: super::Slot, text: &str) {
+        unsafe { save_put(slot as u32, text.as_ptr(), text.len() as u32) }
+    }
+    pub fn get(slot: super::Slot) -> Option<String> {
+        let len = unsafe { save_len(slot as u32) };
+        let mut bytes = vec![0u8; len as usize];
+        unsafe { save_get(slot as u32, bytes.as_mut_ptr(), len) };
+        String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod store {
+    use std::{env, fs, path::PathBuf};
+
+    fn file(slot: super::Slot) -> Option<PathBuf> {
+        let home = env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+        Some(home.join("bet-the-base").join(["run.txt", "best.txt"][slot as usize]))
+    }
+    pub fn put(slot: super::Slot, text: &str) {
+        // Not being able to save must never stop the game.
+        if let Some(f) = file(slot) {
+            let _ = f.parent().map(fs::create_dir_all);
+            let _ = fs::write(f, text);
+        }
+    }
+    pub fn get(slot: super::Slot) -> Option<String> {
+        fs::read_to_string(file(slot)?).ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// An empty text forgets the slot.
+pub use store::{get, put};

@@ -1,0 +1,489 @@
+use super::*;
+use cards::{Pick, Spot};
+
+fn run(g: &mut Game, secs: f32) {
+    for _ in 0..(secs / STEP) as usize {
+        g.step();
+    }
+}
+
+#[test]
+fn a_spin_pays_once_and_only_after_the_reels_stop() {
+    let mut g = Game::new(3);
+    g.gold = 1000.0;
+    assert!(g.start_spin());
+    assert!(!g.start_spin(), "no second spin while one is running");
+    let mut paid = 0;
+    for i in 0..300 {
+        g.step();
+        for e in g.events.drain(..) {
+            if let Event::Won { .. } = e {
+                paid += 1;
+                assert!(i as f32 * STEP > 2.6);
+            }
+        }
+    }
+    assert_eq!(paid, 1);
+}
+
+#[test]
+fn only_one_bet_at_a_time_and_the_battle_slows() {
+    let mut g = Game::new(3);
+    g.gold = 1000.0;
+    g.start_round();
+    assert!(g.start_hand(Rules::Baccarat(Pick::Banker)));
+    assert!(!g.start_spin() && !g.start_hand(Rules::Blackjack));
+    run(&mut g, 1.5);
+    assert!(g.betting() && g.pace < 0.35, "{}", g.pace);
+    run(&mut g, 9.0);
+    assert!(!g.betting() && g.pace > 0.5, "{}", g.pace);
+    assert!(g.start_spin());
+}
+
+#[test]
+fn doubling_needs_the_gold_and_takes_it() {
+    for seed in 1..40 {
+        let mut g = Game::new(seed);
+        g.gold = 45.0;
+        g.start_hand(Rules::Blackjack);
+        for _ in 0..240 {
+            if g.can_double() {
+                assert!(g.double());
+                assert_eq!((g.gold, g.tally.wagered), (5.0, 40.0));
+                return;
+            }
+            g.step();
+        }
+    }
+    panic!("no hand could be doubled");
+}
+
+#[test]
+fn any_bet_from_one_gold_to_all_of_it() {
+    let mut g = Game::new(5);
+    g.gold = 137.6;
+    for (want, stake) in [(1.0, 1.0), (0.0, 1.0), (99.0, 99.0), (5000.0, 137.0)] {
+        g.bet = want;
+        assert_eq!(g.stake(), stake);
+    }
+    g.bet = 10.0;
+    g.all_in = true;
+    assert!(g.start_hand(Rules::Baccarat(Pick::Tie)));
+    assert!((g.gold - 0.6).abs() < 0.001 && g.tally.wagered == 137.0);
+    assert!(!g.all_in, "all in must not repeat by itself");
+    let mut broke = Game::new(5);
+    broke.gold = 0.9;
+    assert!(!broke.can_bet() && !broke.start_spin());
+}
+
+#[test]
+fn the_battle_waits_between_rounds_but_the_casino_does_not() {
+    let mut g = Game::new(9);
+    g.gold = 500.0;
+    assert!(g.buy(Kind::Melee) && g.bases[0].bench.len() == 1);
+    g.start_hand(Rules::Roulette(Spot::Red));
+    run(&mut g, 6.0);
+    assert!(!g.betting() && g.phase == Phase::Break);
+    assert_eq!((g.units.len(), g.time), (0, 0.0));
+    assert!(g.start_round() && !g.start_round());
+    run(&mut g, 3.0);
+    assert!(g.count(Side::Player) == 1 && g.count(Side::Enemy) >= 1);
+}
+
+#[test]
+fn both_ways_to_win_a_round() {
+    let mut g = Game::new(4);
+    g.start_round();
+    run(&mut g, 2.0);
+    g.bases[1].hp = 0.0;
+    g.step();
+    let r = g.report.unwrap();
+    assert!(r.smashed && r.flawless && g.round == 2 && g.phase == Phase::Break);
+    assert_eq!(g.points, 1 + rounds::points(1) + 2);
+
+    let mut g = Game::new(4);
+    g.start_round();
+    g.spawn(Side::Player, Kind::Heavy, true);
+    g.wave.clear();
+    run(&mut g, 0.1);
+    assert!(!g.report.unwrap().smashed);
+    assert_eq!(g.bases[0].bench, [(Kind::Heavy, true)], "survivors come home");
+}
+
+#[test]
+fn only_some_things_reach_balloons_and_shields_stop_arrows() {
+    let duel = |tower: TowerKind, foe: Kind| {
+        let mut g = Game::new(4);
+        g.techs.0[Tech::Storm as usize] = 1;
+        g.gold = 9999.0;
+        g.build(tower, (210.0, 230.0));
+        g.start_round();
+        g.wave.clear();
+        g.spawn(Side::Enemy, foe, false);
+        let near = |i: &usize| map::dist(map::PATH[*i], (210.0, 230.0));
+        g.units[0].x = 4.0 * (0..map::PATH.len()).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap() as f32;
+        g.units[0].speed = 0.0;
+        let hp = g.units[0].hp;
+        run(&mut g, 2.5);
+        g.units.first().map_or(hp, |u| hp - u.hp)
+    };
+    assert_eq!(duel(TowerKind::Boulder, Kind::Balloon), 0.0);
+    assert_eq!(duel(TowerKind::Tar, Kind::Balloon), 0.0);
+    assert!(duel(TowerKind::Storm, Kind::Balloon) > 0.0);
+    let (open, shield) = (duel(TowerKind::Spear, Kind::Heavy), duel(TowerKind::Spear, Kind::Brute));
+    assert!(open > 0.0 && (shield * 2.0 - open).abs() < 0.01, "{open} {shield}");
+}
+
+#[test]
+fn techs_need_points_and_order() {
+    let mut g = Game::new(1);
+    assert!(!g.research(Tech::HeavyHide), "needs heavy blows first");
+    assert!(g.research(Tech::Walls) && g.bases[0].hp == BASE_HP * 1.25);
+    assert!(!g.research(Tech::HeavyHit), "no points left");
+    g.points = 100;
+    // Each troop and tower climbs by itself.
+    assert!(!g.research(Tech::Quake) && g.research(Tech::HeavyUp) && g.research(Tech::Quake));
+    assert!(g.research(Tech::HeavyUp) && !g.research(Tech::HeavyUp));
+    assert_eq!(KINDS.map(|k| g.troop_age(k)), [0, 0, 2, 0, 0, 0, 0, 0, 0]);
+    assert_eq!((g.price(Kind::Melee), g.price(Kind::Heavy), g.tower_age(TowerKind::Spear)), (15.0, 900.0, 0));
+    g.gold = 400.0;
+    assert!(g.buy_point() && g.gold == 250.0 && g.point_price() == 180.0 && g.buy_point() && !g.buy_point());
+}
+
+#[test]
+fn saved_games_come_back_the_same() {
+    let mut g = Game::new(77);
+    g.gold = 5000.5;
+    g.points = 50;
+    for t in [Tech::Walls, Tech::HeavyUp, Tech::FighterHit, Tech::FighterHit] {
+        g.research(t);
+    }
+    g.build(TowerKind::Spear, (210.0, 230.0));
+    g.buy(Kind::Heavy);
+    g.round = 12;
+    g.scout();
+    let back = Game::load(&g.save(), 1).expect("loads");
+    assert_eq!(back.save(), g.save());
+    assert_eq!((back.wave, back.techs, back.towers.len()), (g.wave.clone(), g.techs.clone(), g.towers.len()));
+    // A tower where nobody may build any more is paid back.
+    let stray = Game::load(&g.save().replace(":210:230:", ":500:230:"), 1).unwrap();
+    assert!(stray.moved && stray.towers.iter().all(|t| t.side == Side::Enemy) && stray.gold > g.gold);
+    // An empty tower list and a running bet both survive.
+    let mut fresh = Game::new(2);
+    fresh.start_spin();
+    assert_eq!(Game::load(&fresh.save(), 1).unwrap().gold, START_GOLD);
+    for bad in ["", "save 2", "save 3\nround 4", &g.save().replace("gold ", "gold x"), &g.save().replace("round 12", "round 0")] {
+        assert!(Game::load(bad, 1).is_none(), "{bad}");
+    }
+}
+
+// ---- Bots that play whole games ----
+
+#[derive(Clone, Copy)]
+struct Plan {
+    name: &'static str,
+    /// Chance to place a bet each time it thinks, and the share of its gold it bets.
+    bets: f32,
+    share: f32,
+    towers: usize,
+    army: bool,
+    tech: bool,
+    mix: Mix,
+}
+/// Which troops a bot trains.
+#[derive(Clone, Copy, PartialEq)]
+enum Mix {
+    /// The plain troop of each type.
+    Any,
+    /// Everything it has.
+    All,
+    Only(Kind),
+    /// The type that beats most of the coming wave, or the one that loses to it.
+    Counter,
+    Wrong,
+}
+
+/// The places that see most of the path, best first.
+static SPOTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(|| {
+    let mut all = vec![];
+    for x in 0..40 {
+        for y in 0..33 {
+            let at = (20.0 + x as f32 * 16.0, 88.0 + y as f32 * 11.0);
+            if map::buildable(at) {
+                all.push((map::PATH.iter().filter(|p| map::dist(**p, at) < 125.0).count(), at));
+            }
+        }
+    }
+    all.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut out: Vec<(f32, f32)> = vec![];
+    for (_, at) in all {
+        if out.iter().all(|o| map::dist(*o, at) > 34.0) {
+            out.push(at);
+        }
+    }
+    println!("{} places for towers", out.len());
+    out
+});
+
+/// Returns the round it lost in, the minutes it took and its gold after some rounds, in armies of its best fighter.
+fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
+    use Tech::*;
+    let mut g = Game::new(seed * 31 + 5);
+    let mut ticks = 0u32;
+    let (mut main, mut planned) = (Kind::Melee, 0);
+    let mut rich = [0.0; 4];
+    let mut seen = 1;
+    while g.phase != Phase::Over && ticks < 60 * 60 * 240 && g.round < 100 {
+        ticks += 1;
+        g.step();
+        g.events.clear();
+        if ticks % 30 != 0 {
+            continue;
+        }
+        if let Some(t) = g.table.as_ref().filter(|t| t.stage == Stage::YourTurn) {
+            let (y, up) = (t.yours(), t.house_showing());
+            if y <= 11 || (y <= 16 && up >= 7) { g.hit() } else { g.stand() };
+        }
+        if p.tech {
+            // What a sensible player might go for: new forms first, then whatever is cheap for what it does.
+            let worth = |t: &Tech| {
+                let lifts = |k: &Kind| tech::troop(*k)[0] == *t;
+                let v = match t {
+                    ScoutUp | GuardUp | HealerUp | BomberUp | StrongUp | RamUp => match p.mix {
+                        _ if !p.army => 0.1,
+                        Mix::Only(k) if lifts(&k) => 4.0,
+                        Mix::All => 1.5,
+                        _ => 0.1,
+                    },
+                    Dodge | ThickShield | Herbs | BigBombs | Crush | IronHead if !matches!(p.mix, Mix::All | Mix::Only(_)) => 0.1,
+                    HeavyUp | FighterUp | ShooterUp if !p.army => 0.1,
+                    SpearUp | BoulderUp | TarUp | StormUp if p.towers == 0 => 0.1,
+                    FighterUp | ShooterUp | HeavyUp | SpearUp | BoulderUp | StormUp => 3.0,
+                    Walls | Barracks | Taxes | Bounties | Repairs | Storm | TarUp | Champions => 1.0,
+                    Archers | Cannon | Oil => 1.5,
+                    Charm | Insurance | HighRollers | Masons | Drills => 0.2,
+                    _ => 1.2,
+                };
+                v / g.techs.cost(*t) as f32
+            };
+            let open = tech::TREE.iter().map(|i| i.tech).filter(|t| !g.techs.maxed(*t) && g.techs.missing(*t).is_none());
+            if let Some(t) = open.max_by(|a, b| worth(a).total_cmp(&worth(b))) {
+                g.research(t);
+            }
+        }
+        if p.bets > 0.0 && !g.betting() && g.rand() < p.bets {
+            g.bet = (g.gold * p.share).max(5.0);
+            let r = g.rand();
+            if r < 0.4 { g.start_spin() } else if r < 0.7 { g.start_hand(Rules::Blackjack) } else { g.start_hand(Rules::Roulette(Spot::Red)) };
+        }
+        while let Some(i) = (0..g.towers.len()).find(|i| g.upgrade_cost(*i).is_some_and(|c| g.gold > c)) {
+            g.upgrade(i);
+        }
+        if g.round != seen {
+            seen = g.round;
+            if let Some(i) = [3, 6, 12, 20].iter().position(|r| *r == seen) {
+                rich[i] = g.gold / g.price(Kind::Melee);
+            }
+        }
+        if p.tech && g.gold > g.point_price() * 2.0 {
+            g.buy_point();
+        }
+        let mine = g.towers.iter().filter(|t| t.side == Side::Player).count();
+        let want = p.towers.min(if p.army { 1 + g.round as usize / 2 } else { 10 });
+        if mine < want {
+            let kinds = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Spear, TowerKind::Storm];
+            let k = kinds[mine % 5];
+            let k = if g.tower_known(k) { k } else { TowerKind::Spear };
+            g.build(k, SPOTS[mine]);
+        }
+        if p.army && (mine >= want || g.army() < 4) {
+            let r = g.rand();
+            let any = if r < 0.4 { Kind::Melee } else if r < 0.75 { Kind::Ranged } else { Kind::Heavy };
+            let kind = match p.mix {
+                Mix::Any => any,
+                Mix::Only(k) if g.joined(k) => k,
+                Mix::Only(_) => any,
+                Mix::All => {
+                    let joined: Vec<Kind> = KINDS.into_iter().filter(|k| g.joined(*k)).collect();
+                    joined[(g.rand() * joined.len() as f32) as usize]
+                }
+                Mix::Counter | Mix::Wrong => {
+                    if g.phase == Phase::Break && planned != g.round {
+                        planned = g.round;
+                        let weight = |c: Class| g.wave.iter().filter(|k| rounds::class_of(**k, g.round) == Some(c)).map(|k| base_cost(*k)).sum::<f32>();
+                        let most = CLASSES.into_iter().max_by(|a, b| weight(*a).total_cmp(&weight(*b))).unwrap();
+                        let want = if p.mix == Mix::Counter { most.beaten_by() } else { most.beats() };
+                        main = KINDS[want as usize];
+                    }
+                    if r < 0.4 { main } else { any }
+                }
+            };
+            g.buy(kind);
+        }
+        if g.phase == Phase::Break && !g.betting() && ticks % 240 == 0 {
+            g.start_round();
+        }
+    }
+    (g.round, ticks as f32 / 3600.0, rich)
+}
+
+/// Run with `GAMES=40 cargo test --release balance -- --nocapture` to see the table.
+#[test]
+fn balance() {
+    let n: u64 = std::env::var("GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, mix: Mix::Any };
+    let plans = [
+        Plan { name: "nothing at all", towers: 0, army: false, tech: false, ..all },
+        Plan { name: "no tech", tech: false, ..all },
+        Plan { name: "army and tech", towers: 0, ..all },
+        Plan { name: "towers and tech", army: false, ..all },
+        all,
+        Plan { name: "everything, small bets", bets: 0.05, share: 0.1, ..all },
+        Plan { name: "everything, big bets", bets: 0.05, share: 0.5, ..all },
+        Plan { name: "everything, all in a lot", bets: 0.3, share: 1.0, ..all },
+        Plan { name: "counters each wave", mix: Mix::Counter, ..all },
+        Plan { name: "brings the wrong type", mix: Mix::Wrong, ..all },
+        Plan { name: "only fighters", mix: Mix::Only(Kind::Melee), ..all },
+        Plan { name: "only shooters", mix: Mix::Only(Kind::Ranged), ..all },
+        Plan { name: "only heavies", mix: Mix::Only(Kind::Heavy), ..all },
+        Plan { name: "all nine troops", mix: Mix::All, ..all },
+        Plan { name: "only scouts", mix: Mix::Only(Kind::Scout), ..all },
+        Plan { name: "only shield bearers", mix: Mix::Only(Kind::Guard), ..all },
+        Plan { name: "only healers", mix: Mix::Only(Kind::Healer), ..all },
+        Plan { name: "only fire throwers", mix: Mix::Only(Kind::Bomber), ..all },
+        Plan { name: "only strongmen", mix: Mix::Only(Kind::Strong), ..all },
+        Plan { name: "only rams", mix: Mix::Only(Kind::Ram), ..all },
+    ];
+    let (mut mids, mut means) = (vec![], vec![]);
+    for p in plans {
+        let mut runs: Vec<(u32, f32, [f32; 4])> = std::thread::scope(|s| {
+            let parts: Vec<_> =
+                (0..4).map(|t| s.spawn(move || (0..n).filter(|i| i % 4 == t).map(|i| play(p, i)).collect::<Vec<_>>())).collect();
+            parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        runs.sort_by_key(|r| r.0);
+        let mid = runs[runs.len() / 2];
+        println!(
+            "{:26} average {:.1}, lost in round {:3} (from {} to {}), about {:.0} min, rich {:.1?}",
+            p.name,
+            runs.iter().map(|r| r.0 as f32).sum::<f32>() / n as f32,
+            mid.0,
+            runs[0].0,
+            runs[runs.len() - 1].0,
+            runs.iter().map(|r| r.1).sum::<f32>() / n as f32,
+            mid.2
+        );
+        mids.push(mid.0);
+        means.push(runs.iter().map(|r| r.0 as f32).sum::<f32>() / n as f32);
+    }
+    // One game says little about this, so it is only judged over many.
+    assert!(n < 60 || means[8] > means[9], "bringing the right types must beat bringing the wrong ones");
+    assert!(mids[0] <= 2, "doing nothing must lose");
+    assert!(mids[4] > mids[1] + 3, "tech must matter");
+    assert!(mids[4] >= mids[2].max(mids[3]), "towers and army must work together");
+    assert!(mids[7] <= mids[4] + 1, "going all in all the time must not be the best plan");
+}
+
+#[test]
+fn every_type_beats_one_and_loses_to_one() {
+    for c in CLASSES {
+        assert_eq!(c.beats().beaten_by(), c);
+        assert_eq!(c.beats().beats().beats(), c);
+        assert_eq!(class(KINDS[c as usize]), Some(c));
+        assert!(SQUADS[c as usize].iter().all(|k| class(*k) == Some(c)));
+    }
+    assert_eq!(edge(class(Kind::Melee), class(Kind::Ranged)), STRONG);
+    assert_eq!(edge(class(Kind::Ranged), class(Kind::Melee)), WEAK);
+    assert_eq!((edge(Some(Class::Heavy), Some(Class::Heavy)), edge(None, Some(Class::Heavy))), (1.0, 1.0));
+    // And it shows in a fight.
+    let hurt = |foe: Kind| {
+        let mut g = Game::new(4);
+        g.start_round();
+        g.wave.clear();
+        g.spawn(Side::Player, Kind::Ranged, false);
+        g.spawn(Side::Enemy, foe, false);
+        for (u, x) in g.units.iter_mut().zip([500.0, 600.0]) {
+            u.x = x;
+            u.speed = 0.0;
+        }
+        while g.units[1].hp == g.units[1].max_hp {
+            g.step();
+        }
+        g.units[1].max_hp - g.units[1].hp
+    };
+    assert!((hurt(Kind::Heavy) / hurt(Kind::Melee) - STRONG / WEAK).abs() < 0.01);
+}
+
+#[test]
+fn dismissing_makes_room_but_never_profit() {
+    let mut g = Game::new(4);
+    g.buy(Kind::Melee);
+    let gold = g.gold;
+    assert!(g.dismiss(Kind::Melee) && !g.dismiss(Kind::Melee));
+    assert!(g.army() == 0 && g.gold > gold && g.gold < START_GOLD);
+    g.buy(Kind::Melee);
+    g.start_round();
+    assert!(!g.dismiss(Kind::Melee), "only between rounds");
+}
+
+#[test]
+fn newer_troops_join_in_turn_and_do_their_jobs() {
+    let mut g = Game::new(4);
+    g.gold = 9999.0;
+    assert_eq!(KINDS.map(|k| g.can_buy(k)), [true, true, true, true, false, false, false, false, false]);
+    g.round = 6;
+    assert!(KINDS.iter().all(|k| g.can_buy(*k)));
+    assert!(KINDS.iter().enumerate().all(|(i, k)| *k as usize == i), "saves store the place in the list");
+    g.buy(Kind::Ram);
+    assert_eq!(Game::load(&g.save(), 1).unwrap().bases[0].bench, [(Kind::Ram, false)]);
+
+    let field = |kinds: &[(Side, Kind, f32)]| {
+        let mut g = Game::new(4);
+        g.start_round();
+        g.wave.clear();
+        for (side, kind, x) in kinds {
+            g.spawn(*side, *kind, false);
+            let u = g.units.last_mut().unwrap();
+            (u.x, u.speed) = (*x, 0.0);
+        }
+        g
+    };
+    // A bomb hurts two enemies at once.
+    let mut g = field(&[(Side::Player, Kind::Bomber, 500.0), (Side::Enemy, Kind::Heavy, 600.0), (Side::Enemy, Kind::Heavy, 610.0)]);
+    run(&mut g, 2.0);
+    assert!(g.units[1..].iter().all(|u| u.hp < u.max_hp));
+    // A healer mends whoever stands near it.
+    let mut g = field(&[(Side::Player, Kind::Healer, 500.0), (Side::Player, Kind::Heavy, 520.0), (Side::Enemy, Kind::Melee, 1200.0)]);
+    g.units[1].hp = 10.0;
+    run(&mut g, 2.0);
+    assert!(g.units[1].hp > 12.0);
+    // A ram outdoes a mammoth against the base, but not in a fight.
+    let smash = |kind: Kind| {
+        let mut g = field(&[(Side::Player, kind, lane_r() - 40.0), (Side::Enemy, Kind::Melee, 100.0)]);
+        run(&mut g, 1.0);
+        g.bases[1].max_hp - g.bases[1].hp
+    };
+    assert!(smash(Kind::Ram) > smash(Kind::Heavy) * 2.0);
+}
+
+#[test]
+fn the_castle_defends_itself_once_taught() {
+    let hurt = |techs: &[Tech], foe: Kind| {
+        let mut g = Game::new(4);
+        g.start_round();
+        g.wave.clear();
+        techs.iter().for_each(|t| g.techs.0[*t as usize] += 1);
+        g.spawn(Side::Enemy, foe, false);
+        (g.units[0].x, g.units[0].speed) = (LANE_L + 30.0, 0.0);
+        (g.units[0].hp, g.units[0].max_hp) = (9999.0, 9999.0);
+        run(&mut g, 4.0);
+        (9999.0 - g.units[0].hp, BASE_HP - g.bases[0].hp)
+    };
+    assert_eq!(hurt(&[], Kind::Heavy).0, 0.0);
+    for t in [Tech::Archers, Tech::Cannon, Tech::Oil] {
+        let once = hurt(&[t], Kind::Heavy).0;
+        assert!(once > 0.0 && hurt(&[t, t], Kind::Heavy).0 > once * 1.3, "{t:?}");
+    }
+    assert!(hurt(&[Tech::Archers], Kind::Balloon).0 > 0.0 && hurt(&[Tech::Cannon], Kind::Balloon).0 == 0.0);
+    assert!(hurt(&[Tech::IronGate], Kind::Melee).1 <= hurt(&[], Kind::Melee).1);
+}
