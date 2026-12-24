@@ -20,6 +20,13 @@ jobs:
         run: cargo test --release --locked --lib
       - name: Build the browser version
         run: ./build-web.sh --locked
+      # Browsers keep files for a while. A new address for each version makes a plain refresh load the new game.
+      - name: Give this version's files new addresses
+        run: |
+          v=$(git rev-parse --short HEAD)
+          sed -i "s/mq_js_bundle\.js\"/mq_js_bundle.js?v=$v\"/; s/'game\.wasm'/'game.wasm?v=$v'/" dist/web/index.html
+          grep -q "mq_js_bundle.js?v=$v" dist/web/index.html
+          grep -q "game.wasm?v=$v" dist/web/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/web
