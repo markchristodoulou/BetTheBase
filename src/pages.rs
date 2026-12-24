@@ -8,7 +8,7 @@ use sim::tech::{Tech, PAGES, TREE};
 pub const BREAK: Rect = Rect { x: 668.0, y: 84.0, w: 584.0, h: 298.0 };
 
 /// Two short lines read better than one tiny one.
-fn halves(line: &str) -> [&str; 2] {
+pub fn halves(line: &str) -> [&str; 2] {
     let half = line.char_indices().filter(|c| c.1 == ' ').min_by_key(|c| c.0.abs_diff(line.len() / 2)).map_or(line.len(), |c| c.0);
     [&line[..half], line[half..].trim()]
 }
@@ -86,13 +86,7 @@ impl App {
         self.click = click && live;
         self.home_menu();
         self.click = click && !live;
-        match self.screen {
-            Screen::Help => self.draw_help(),
-            Screen::Enemies => self.draw_enemies(),
-            Screen::Vault => self.draw_vault(),
-            Screen::Settings => self.draw_settings(),
-            _ => {}
-        }
+        self.draw_sheet();
     }
 
     fn home_menu(&mut self) {
@@ -127,11 +121,17 @@ impl App {
                 5 => cfg!(not(target_arch = "wasm32")),
                 _ => true,
             }).collect();
-        for (label, what) in rows {
-            let r = Rect::new(W / 2.0 - 140.0, y, 280.0, 36.0);
+        let last = rows.len() - 1;
+        for (i, (label, what)) in rows.into_iter().enumerate() {
+            // Bigger ones in two columns on a phone
+            let r = if self.phone {
+                Rect::new(W / 2.0 - 316.0 + (i % 2) as f32 * 324.0, y, 308.0, 66.0)
+            } else {
+                Rect::new(W / 2.0 - 140.0, y, 280.0, 36.0)
+            };
             let (hit, lift) = self.button(r, if what == 0 && sure { GOLD } else if what == 6 { rgb(0xbfe9f7) } else { CREAM }, true);
-            self.text(label, W / 2.0, y + 25.0 + lift, 22.0, INK, 0.5);
-            y += 46.0;
+            self.text(label, r.x + r.w / 2.0, y + r.h / 2.0 + 7.0 + lift, if self.phone { 27.0 } else { 22.0 }, INK, 0.5);
+            y += if !self.phone { 46.0 } else if i % 2 == 1 || i == last { 80.0 } else { 0.0 };
             if hit {
                 match what {
                     0 if sure => return self.new_game(),
@@ -148,6 +148,16 @@ impl App {
         if self.best > 0 {
             self.loud(&format!("Best round: {}", self.best), W / 2.0, y + 22.0, 26.0, rgb(0xffe28a), 0.5);
         }
+        if let Some(on) = save::counting() {
+            let line = if on { "Anonymous play stats help improve the game. Tap here to turn them off" } else { "Anonymous play stats are off. Tap here to turn them on" };
+            let (high, size) = if self.phone { (56.0, 26.0) } else { (32.0, 19.0) };
+            let r = Rect::new(W / 2.0 - 450.0, H - high, 900.0, high);
+            self.loud(line, W / 2.0, H - 10.0, size, if self.over(r) { WHITE } else { CREAM }, 0.5);
+            if self.click && self.over(r) {
+                self.click = false;
+                save::switch_counting();
+            }
+        }
     }
 
     /// Between rounds: how it went, who comes next, and the way on.
@@ -161,7 +171,7 @@ impl App {
         }
         if self.folded {
             for (i, label) in ["Show the round", &format!("Start round {}", self.game.round)].iter().enumerate() {
-                let r = Rect::new(W / 2.0 - 186.0 + i as f32 * 190.0, self.fit.t + 98.0, 182.0, 38.0);
+                let r = Rect::new(W / 2.0 - 186.0 + i as f32 * 190.0, self.fit.t + if self.phone { 112.0 } else { 98.0 }, 182.0, 38.0);
                 let (hit, lift) = self.button(r, [CREAM, RED][i], true);
                 self.text(label, r.x + 91.0, r.y + 25.0 + lift, 20.0, [INK, CREAM][i], 0.5);
                 if hit {
@@ -208,9 +218,9 @@ impl App {
             None => ("Welcome back".into(), "Everyone waited for you.".to_string()),
         };
         self.text(&head, mid, b.y + 54.0, 38.0, rgb(0xa92a2c), 0.5);
-        let fold = Rect::new(b.x + b.w - 98.0, b.y + 20.0, 76.0, 26.0);
+        let fold = Rect::new(b.x + b.w - 98.0, b.y + 20.0, 76.0, if self.phone { 40.0 } else { 26.0 });
         rrect(fold.x, fold.y, fold.w, fold.h, 9.0, if self.over(fold) { GOLD } else { rgb(0xe3b878) });
-        self.text("Map", fold.x + 38.0, fold.y + 19.0, 17.0, INK, 0.5);
+        self.text("Map", fold.x + 38.0, fold.y + fold.h / 2.0 + 6.0, 17.0, INK, 0.5);
         let folds = self.over(fold) && self.click;
         self.text(&line, mid, b.y + 82.0, 19.0, INK, 0.5);
 
@@ -276,7 +286,7 @@ impl App {
         let (hit, lift) = self.button(r, RED, true);
         self.text(&format!("Start round {}", self.game.round), r.x + 135.0, r.y + 27.0 + lift, 26.0, CREAM, 0.5);
         let pays = format!("pays {} gold and up", num(self.game.round_pay()));
-        let line = if self.auto { format!("In {:.0} s, {pays}", (AUTO_WAIT - self.rested).ceil()) } else { format!("Enter, {pays}") };
+        let line = if self.auto { format!("In {:.0} s, {pays}", (AUTO_WAIT - self.rested).ceil()) } else if self.touch { pays } else { format!("Enter, {pays}") };
         self.text(&line, r.x + 135.0, r.y + 44.0 + lift, 15.0, CREAM, 0.5);
         if hit {
             self.start_round();
@@ -503,8 +513,8 @@ impl App {
         self.text("How to play", W / 2.0, y + 74.0, 46.0, rgb(0xa92a2c), 0.5);
         let rows = [
             ("Beat round after round", "When the wave is beaten, your troops storm the enemy base. Take it for more gold, or pull back."),
-            ("Buy troops, place towers", "Towers fit anywhere beside the path. Click one to upgrade it. Beware of wreckers on their half."),
-            ("Bring a hero", "From the Bronze Age on, one at a time. Point at a hero's card to see the bonus and the power."),
+            ("Buy troops, place towers", if self.touch { "Towers fit anywhere beside the path. Tap one to upgrade it. Beware of wreckers on their half." } else { "Towers fit anywhere beside the path. Click one to upgrade it. Beware of wreckers on their half." }),
+            ("Bring a hero", if self.touch { "From the Bronze Age on, one at a time. Hold a finger on any card to read more about it." } else { "From the Bronze Age on, one at a time. Point at a hero's card to see the bonus and the power." }),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
             ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),
@@ -548,8 +558,9 @@ impl App {
         self.text("Diamond upgrades", x + 42.0, y + 72.0, 40.0, rgb(0xa92a2c), 0.0);
         self.text("Every Warlord you beat leaves a diamond. These upgrades stay for all your runs.", x + 42.0, y + 98.0, 17.0, INK, 0.0);
         let n = format!("{}", self.vault.gems);
-        let w = self.text(&n, x + 996.0, y + 78.0, 42.0, INK, 1.0);
-        gem(x + 996.0 - w - 32.0, y + 64.0, 20.0);
+        let end = x + if self.phone { 920.0 } else { 996.0 };
+        let w = self.text(&n, end, y + 78.0, 42.0, INK, 1.0);
+        gem(end - w - 32.0, y + 64.0, 20.0);
         for (i, info) in PERKS.iter().enumerate() {
             let r = Rect::new(x + 36.0 + (i % 4) as f32 * 244.0, y + 118.0 + (i / 4) as f32 * 222.0, 236.0, 206.0);
             let (level, cost) = (self.vault.perks.level(info.perk), self.vault.cost(info.perk));
@@ -631,13 +642,14 @@ impl App {
             ("Gambling sounds", "Reels, cards, the ball, wins and losses", ["Off", "On"], self.audio.casino),
             ("Casino", if self.popup { "A big room of its own. The battle stops until you leave" } else { "Stays beside the battle, which slows during a bet" }, ["Beside", "Pop-up"], self.popup),
             ("Next round", if self.auto { "Starts by itself after a few seconds" } else { "Waits until you start it" }, ["I start", "Auto"], self.auto),
-            ("Full screen", "F11 does the same", ["Off", "On"], full == Some(true)),
+            ("Full screen", if self.touch { "Hides the bars of the browser" } else { "F11 does the same" }, ["Off", "On"], full == Some(true)),
         ];
         for (i, (name, about, choices, on)) in rows.into_iter().enumerate() {
-            if i == 4 && full.is_none() {
+            // On a phone the casino is always a room of its own.
+            if (i == 4 && full.is_none()) || (i == 2 && self.phone) {
                 continue;
             }
-            let ly = y + 108.0 + i as f32 * 90.0;
+            let ly = y + 108.0 + (if self.phone && i > 2 { i - 1 } else { i }) as f32 * 90.0;
             rrect(x + 40.0, ly, 720.0, 78.0, 13.0, rgb(0xf0d6a2));
             self.text(name, x + 62.0, ly + 33.0, 26.0, rgb(0xa92a2c), 0.0);
             self.text(about, x + 62.0, ly + 59.0, 17.0, INK, 0.0);

@@ -15,9 +15,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
-      # The game's rules are all in the library, which needs no sound or window packages to test.
-      - name: Test the rules
-        run: cargo test --release --locked --lib
+      # The game itself links to the sound library, so testing it needs that package.
+      - name: Test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libasound2-dev
+          cargo test --release --locked
       - name: Build the browser version
         run: ./build-web.sh --locked
       # Browsers keep files for a while. A new address for each version makes a plain refresh load the new game.

@@ -6,7 +6,7 @@ use super::*;
 /// The roulette layout: where number 3 starts, and the size of one number.
 const GRID: (f32, f32) = (482.0, 150.0);
 const CELL: (f32, f32) = (56.0, 66.0);
-const CHIPS: [f32; 6] = [1.0, 5.0, 25.0, 100.0, 500.0, 2500.0];
+pub const CHIPS: [f32; 6] = [1.0, 5.0, 25.0, 100.0, 500.0, 2500.0];
 /// The strip along the bottom with the bet and the buttons.
 const BAR: f32 = 606.0;
 
@@ -133,7 +133,9 @@ impl App {
             Parlor::Roulette => self.room_wheel(),
             _ => self.room_cards(frame),
         }
-        if self.parlor != Parlor::Slots {
+        if self.phone {
+            self.room_column(frame);
+        } else if self.parlor != Parlor::Slots {
             self.room_bar(frame);
         }
         draw_rectangle(f.l, f.t, f.r - f.l, 70.0 - f.t, INK);
@@ -142,17 +144,21 @@ impl App {
 
         coin(f.l + 34.0, 34.0, 14.0);
         self.loud(&format!("{} gold", num(self.game.gold.floor())), f.l + 56.0, 44.0, 28.0, rgb(0xffd666), 0.0);
-        let r = Rect::new(f.r - 236.0, 14.0, 216.0, 40.0);
+        let r = if self.phone { Rect::new(f.r - 216.0, 9.0, 204.0, 48.0) } else { Rect::new(f.r - 236.0, 14.0, 216.0, 40.0) };
         let live = self.screen == Screen::Play;
         let (leave, lift) = self.button(r, CREAM, !busy);
-        self.text("Back to battle (Esc)", r.x + r.w / 2.0, r.y + 27.0 + lift, 19.0, INK, 0.5);
+        self.text("Back to battle (Esc)", r.x + r.w / 2.0, r.y + r.h / 2.0 + 7.0 + lift, if self.phone { 24.0 } else { 19.0 }, INK, 0.5);
         for (i, (p, label)) in PARLORS.iter().enumerate() {
-            let r = Rect::new(W / 2.0 - 308.0 + i as f32 * 156.0, 13.0, 148.0, 42.0);
+            let r = if self.phone {
+                Rect::new(f.l + (f.r - f.l) / 2.0 - 324.0 + i as f32 * 158.0, 8.0, 150.0, 52.0)
+            } else {
+                Rect::new(W / 2.0 - 308.0 + i as f32 * 156.0, 13.0, 148.0, 42.0)
+            };
             let open = self.parlor == *p;
             let hot = !busy && !open && self.over(r);
             rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 13.0, INK);
             rrect(r.x, r.y, r.w, r.h, 10.0, if open { GOLD } else if hot { mix(inside, WHITE, 0.25) } else { inside });
-            self.text(label, r.x + r.w / 2.0, r.y + 29.0, 23.0, if open { INK } else { fade(CREAM, if busy { 0.45 } else { 1.0 }) }, 0.5);
+            self.text(label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 8.0, if self.phone { 26.0 } else { 23.0 }, if open { INK } else { fade(CREAM, if busy { 0.45 } else { 1.0 }) }, 0.5);
             if hot && self.click && live {
                 self.click = false;
                 self.open(*p);
@@ -168,7 +174,7 @@ impl App {
     }
 
     /// What the last result was, on a dark display.
-    fn display(&self, r: Rect, size: f32) {
+    pub fn display(&self, r: Rect, size: f32) {
         rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 11.0, BRASS);
         rrect(r.x, r.y, r.w, r.h, 8.0, INK);
         let table = self.game.table.as_ref();
@@ -218,7 +224,7 @@ impl App {
         }
     }
     /// A chip with its worth on it.
-    fn chip(&self, at: Vec2, worth: f32, r: f32, on: bool) {
+    pub fn chip(&self, at: Vec2, worth: f32, r: f32, on: bool) {
         let c = if on { chip_colour(worth) } else { mix(chip_colour(worth), rgb(0x9b8a78), 0.65) };
         draw_poly(at.x, at.y + 2.0, 32, r + 2.0, 0.0, INK);
         draw_poly(at.x, at.y, 32, r + 1.5, 0.0, INK);
@@ -280,7 +286,7 @@ impl App {
         let (hit, lift) = self.button(r, RED, on);
         let c = if on { CREAM } else { rgb(0xc9b3a8) };
         self.text(if wheel { "SPIN" } else { "DEAL" }, r.x + 200.0, r.y + 55.0 + lift, 52.0, c, 0.5);
-        self.text(if wheel && !busy && !on { "Put a chip on the table first" } else { "Space bar" }, r.x + 200.0, r.y + 80.0 + lift, 18.0, c, 0.5);
+        self.text(if wheel && !busy && !on { "Put a chip on the table first" } else if self.touch { "" } else { "Space bar" }, r.x + 200.0, r.y + 80.0 + lift, 18.0, c, 0.5);
         if hit && live {
             self.click = false;
             self.bet();
@@ -327,14 +333,18 @@ impl App {
             draw_triangle(vec2(x, y - 13.0), vec2(x, y + 13.0), vec2(x + 15.0 * d, y), GOLD);
         }
         self.display(Rect::new(372.0, 488.0, 536.0, 44.0), 27.0);
-        // The desk
-        rrect(352.0, 544.0, 576.0, 112.0, 16.0, mix(frame, INK, 0.45));
-        self.bet_box(368.0, 551.0);
-        let r = Rect::new(722.0, 555.0, 190.0, 86.0);
-        let (hit, lift) = self.button(r, RED, on);
-        let c = if on { CREAM } else { rgb(0xc9b3a8) };
-        self.text("SPIN", r.x + 95.0, r.y + 53.0 + lift, 48.0, c, 0.5);
-        self.text("Space bar", r.x + 95.0, r.y + 76.0 + lift, 16.0, c, 0.5);
+        // The desk. On a phone it is in the column.
+        let mut hit = false;
+        if !self.phone {
+            rrect(352.0, 544.0, 576.0, 112.0, 16.0, mix(frame, INK, 0.45));
+            self.bet_box(368.0, 551.0);
+            let r = Rect::new(722.0, 555.0, 190.0, 86.0);
+            let (pressed, lift) = self.button(r, RED, on);
+            hit = pressed;
+            let c = if on { CREAM } else { rgb(0xc9b3a8) };
+            self.text("SPIN", r.x + 95.0, r.y + 53.0 + lift, 48.0, c, 0.5);
+            self.text(if self.touch { "" } else { "Space bar" }, r.x + 95.0, r.y + 76.0 + lift, 16.0, c, 0.5);
+        }
         // Coins of the last win lie in the tray.
         rrect(430.0, 666.0, 420.0, 46.0, 18.0, INK);
         rrect(436.0, 670.0, 408.0, 38.0, 14.0, rgb(0x2b1420));
@@ -350,26 +360,31 @@ impl App {
 
         // What it pays, on a board to the left
         let (x, y) = (22.0, 92.0);
-        rrect(x - 4.0, y - 4.0, 298.0, 614.0, 18.0, INK);
-        rrect(x, y, 290.0, 606.0, 15.0, CREAM);
+        let step = if self.phone { 47.0 } else { 58.0 };
+        let high = step * 9.0 + if self.phone { 74.0 } else { 84.0 };
+        rrect(x - 4.0, y - 4.0, 298.0, high + 8.0, 18.0, INK);
+        rrect(x, y, 290.0, high, 15.0, CREAM);
         let bet = self.game.stake().max(1.0);
         self.text("What it pays", x + 145.0, y + 34.0, 25.0, rgb(0xa92a2c), 0.5);
         self.text(&format!("for a bet of {}", num(bet)), x + 145.0, y + 53.0, 15.0, INK, 0.5);
         let landed = (!busy && self.board.1 < 3.0).then(|| read_reels(self.reels));
         let pays = slots::odds(self.game.techs.level(tech::Tech::Charm));
         for (i, (o, p)) in pays.iter().filter(|(o, _)| *o != Outcome::Nothing).enumerate() {
-            let ly = y + 66.0 + i as f32 * 58.0;
+            let ly = y + 66.0 + i as f32 * step;
             let won = landed == Some(*o);
-            rrect(x + 10.0, ly, 270.0, 53.0, 9.0, if won { GOLD } else { rgb(0xf0d6a2) });
+            rrect(x + 10.0, ly, 270.0, step - 5.0, 9.0, if won { GOLD } else { rgb(0xf0d6a2) });
             let (s, n) = pictures(*o);
             for k in 0..n {
                 symbol(s, x + 34.0 + k as f32 * 34.0, ly + 20.0, 0.4, self.symbol_age(s));
             }
             self.text(&format!("{p}%"), x + 272.0, ly + 20.0, 15.0, rgb(0x1c6b52), 1.0);
             let line = prize_text(*o, self.game.prize_age(*o), bet);
-            self.text(&line, x + 272.0, ly + 45.0, 15.5f32.min(420.0 / line.len() as f32), INK, 1.0);
+            self.text(&line, x + 272.0, ly + step - 13.0 + if self.phone { 3.0 } else { 0.0 }, 15.5f32.min(420.0 / line.len() as f32), INK, 1.0);
         }
 
+        if self.phone {
+            return;
+        }
         // The last spins, to the right
         let x = 1034.0;
         rrect(x - 4.0, y - 4.0, 232.0, 400.0, 18.0, INK);
@@ -409,12 +424,14 @@ impl App {
         rrect(1058.0, 104.0, 112.0, 76.0, 12.0, INK);
         rrect(1062.0, 108.0, 104.0, 68.0, 9.0, rgb(0x3a3844));
         card(1072.0, 116.0, 0.62, 0, false);
-        rrect(110.0, 104.0, 190.0, 58.0, 12.0, INK);
-        rrect(114.0, 108.0, 182.0, 50.0, 9.0, rgb(0x3a1a24));
-        for (i, c) in CHIPS.iter().enumerate() {
-            for n in 0..5 {
-                draw_ellipse(134.0 + i as f32 * 28.5, 148.0 - n as f32 * 6.0, 12.0, 6.5, 0.0, INK);
-                draw_ellipse(134.0 + i as f32 * 28.5, 147.0 - n as f32 * 6.0, 11.0, 5.5, 0.0, chip_colour(*c));
+        if !self.phone {
+            rrect(110.0, 104.0, 190.0, 58.0, 12.0, INK);
+            rrect(114.0, 108.0, 182.0, 50.0, 9.0, rgb(0x3a1a24));
+            for (i, c) in CHIPS.iter().enumerate() {
+                for n in 0..5 {
+                    draw_ellipse(134.0 + i as f32 * 28.5, 148.0 - n as f32 * 6.0, 12.0, 6.5, 0.0, INK);
+                    draw_ellipse(134.0 + i as f32 * 28.5, 147.0 - n as f32 * 6.0, 11.0, 5.5, 0.0, chip_colour(*c));
+                }
             }
         }
 
@@ -431,7 +448,7 @@ impl App {
             // Blackjack: the dealer above, you below. Baccarat: side by side.
             let (mid, top, wide) = match (bj, house) {
                 (true, true) => (640.0, 142.0, 560.0),
-                (true, false) => (640.0 + (i as f32 - (many as f32 - 1.0) / 2.0) * 300.0, 356.0, if many > 1 { 280.0 } else { 620.0 }),
+                (true, false) => (640.0 + (i as f32 - (many as f32 - 1.0) / 2.0) * if self.phone { 246.0 } else { 300.0 }, 356.0, if many > 1 { if self.phone { 228.0 } else { 280.0 } } else { 620.0 }),
                 (false, true) => (850.0, 142.0, 370.0),
                 (false, false) => (430.0, 142.0, 370.0),
             };
@@ -487,7 +504,7 @@ impl App {
         if bj {
             // Your bet lies beside your cards.
             let bet = t.map_or(self.game.stake(), |t| if busy { t.bet } else { self.game.stake() });
-            let at = if many > 1 { vec2(1108.0, 330.0) } else { vec2(330.0, 440.0) };
+            let at = if many > 1 { vec2(if self.phone { 1080.0 } else { 1108.0 }, if self.phone { 250.0 } else { 330.0 }) } else { vec2(330.0, 440.0) };
             draw_circle_lines(at.x, at.y, 40.0, 3.0, line);
             for n in (0..3).rev() {
                 self.chip(at + vec2(0.0, n as f32 * 5.0), bet, 27.0, true);
@@ -632,6 +649,7 @@ impl App {
         let help = match aim {
             Some(s) => format!("{}: {} gold wins {} more", told(s), num(worth), num(worth * (s.pays() - 1.0))),
             None if busy => "No more bets".into(),
+            None if self.touch => "Tap to put chips down, also on lines and corners".into(),
             None => "Click to put chips down, also on lines and corners. Right click takes them back".into(),
         };
         self.text(&help, 434.0, 476.0, 18.0, CREAM, 0.0);
@@ -645,9 +663,9 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let r = Rect::new(434.0 + i as f32 * 201.0, 494.0, 192.0, 44.0);
+            let r = Rect::new(434.0 + i as f32 * 201.0, 494.0, 192.0, if self.phone { 62.0 } else { 44.0 });
             let (hit, lift) = self.button(r, CREAM, on && !busy);
-            self.text(label, r.x + r.w / 2.0, r.y + 30.0 + lift, 20.0, INK, 0.5);
+            self.text(label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 8.0 + lift, if self.phone { 26.0 } else { 20.0 }, INK, 0.5);
             if hit && live && !busy {
                 self.click = false;
                 match i {
@@ -665,7 +683,8 @@ impl App {
             }
         }
         if let Some(spot) = aim.filter(|_| live) {
-            if self.click {
+            // A finger may slide to the right line before it lets go.
+            if self.click || (self.touch && self.finger.up) {
                 self.click = false;
                 // All in puts down whatever is left.
                 let worth = if self.game.all_in { f32::MAX } else { worth };

@@ -67,6 +67,13 @@ From round 15 on, wreckers take apart towers on the enemy's half of the map. A l
 The Castle page of the tech tree arms your base: archers on the wall, a cannon, and boiling oil at the gate.
 Each can be levelled without limit. Thick walls, an iron gate, repairs and spikes keep it standing longer.
 
+## On a phone
+
+The page works on phones and tablets, held sideways. Held upright, a phone shows the game on its side.
+Phones get a layout of their own: bigger cards and buttons, the casino always as a room of its own, and pages that slide up and down.
+Tap a card to buy, hold a finger on it to read about it, and tap or slide to the place for a tower or hero.
+On Android, Settings can turn on the full screen. On an iPhone, Share and then "Add to Home Screen" opens the game without the browser's bars.
+
 ## Controls
 
 Everything can be clicked. To place a tower, pick its card, then click anywhere beside the path, on either side of the river.
@@ -95,10 +102,12 @@ and the casino either beside the battle or as a pop-up: a room of its own with a
 - `src/slots.rs`: slot machine odds and prizes.
 - `src/sim.rs`: the rules that tie it together: battle, gold, bets, saving. `src/tests.rs` checks them.
 - `src/cards.rs`: blackjack, baccarat and roulette.
+- `src/stats.rs`: counts what players do in a round. The page on github.io sends it to PostHog, without anything about who plays, and the home page has a switch for it. See the end of `web/index.html`.
 - `src/map.rs`: the path and where towers may stand.
 - `src/art.rs`: the pictures, drawn in code.
 - `src/audio.rs`: the sounds, made in code.
 - `src/main.rs`: window, battle screen, casino and effects. `src/pages.rs`: home page, tech tree and other pages.
+- `src/phone.rs`: touch screens, and the layout for phones.
 - `src/casino.rs`: the casino room of the pop-up setting.
 - `.github/workflows/pages.yml`: tests the game and publishes the browser version on every push.
 - `src/save.rs`: keeps your run, best round, diamonds and settings (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).

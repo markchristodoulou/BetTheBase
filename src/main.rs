@@ -6,6 +6,7 @@ mod art;
 mod audio;
 mod casino;
 mod pages;
+mod phone;
 mod save;
 
 use art::{GOLD, RED};
@@ -14,6 +15,7 @@ use audio::Audio;
 use macroquad::prelude::*;
 use sim::cards::{baccarat_pays, is_red, Dealt, Finish, Pick, Rules, Spot, Stage, PICKS, ROLL, SPOTS, WHEEL};
 use sim::gems::Vault;
+use sim::stats::Fact;
 use sim::*;
 
 const W: f32 = 1280.0;
@@ -61,36 +63,63 @@ struct Fit {
     r: f32,
     t: f32,
     b: f32,
+    /// Everything is turned a quarter to the right.
+    turn: bool,
 }
 impl Fit {
     /// `ground` puts all spare height above the layout, where the battlefield simply goes on.
-    fn now(ground: bool) -> Fit {
-        let (sw, sh) = (screen_width().max(1.0), screen_height().max(1.0));
+    fn now(ground: bool, phone: bool) -> Fit {
+        Fit::of(screen_width().max(1.0), screen_height().max(1.0), ground, phone)
+    }
+    fn of(sw: f32, sh: f32, ground: bool, phone: bool) -> Fit {
+        // Held upright, a phone shows everything on its side.
+        let turn = phone && sh > sw;
+        let (sw, sh) = if turn { (sh, sw) } else { (sw, sh) };
+        if phone && ground {
+            // The strip of cards is lower there, so the land can be bigger.
+            let b = PANEL + phone::STRIP;
+            let k = (sw / 1400.0).min(sh / (b + 24.0));
+            let half = sw / k / 2.0;
+            return Fit { k, l: W / 2.0 - half, r: W / 2.0 + half, t: b - sh / k, b, turn };
+        }
         let k = (sw / W).min(sh / H);
         let (mx, my) = ((sw / k - W) / 2.0, sh / k - H);
-        Fit { k, l: -mx, r: W + mx, t: if ground { -my } else { -my * 0.65 }, b: if ground { H } else { H + my * 0.35 } }
+        Fit { k, l: -mx, r: W + mx, t: if ground { -my } else { -my * 0.65 }, b: if ground { H } else { H + my * 0.35 }, turn }
     }
     fn camera(&self, shake: Vec2) -> Camera2D {
+        let zoom = vec2(2.0 / (self.r - self.l), 2.0 / (self.b - self.t));
         Camera2D {
             target: vec2((self.l + self.r) / 2.0, (self.t + self.b) / 2.0) + shake,
-            zoom: vec2(2.0 / (self.r - self.l), 2.0 / (self.b - self.t)),
+            rotation: if self.turn { 90.0 } else { 0.0 },
+            zoom: if self.turn { vec2(zoom.y, zoom.x) } else { zoom },
             ..Default::default()
         }
     }
     /// The same window for things laid out at `s` times the size, with their edge `from` landing on `to`.
     fn shrunk(&self, s: f32, from: f32, to: f32) -> Fit {
-        Fit { k: self.k * s, l: from - (to - self.l) / s, r: from + (self.r - to) / s, t: H - (H - self.t) / s, b: H + (self.b - H) / s }
+        Fit { k: self.k * s, l: from - (to - self.l) / s, r: from + (self.r - to) / s, t: H - (H - self.t) / s, b: H + (self.b - H) / s, turn: self.turn }
+    }
+    /// The same window with everything `s` times as big, and `from` landing on `to`.
+    fn grown(&self, s: f32, from: Vec2, to: Vec2) -> Fit {
+        let (x, y) = (|v: f32| from.x + (v - to.x) / s, |v: f32| from.y + (v - to.y) / s);
+        Fit { k: self.k * s, l: x(self.l), r: x(self.r), t: y(self.t), b: y(self.b), turn: self.turn }
     }
     fn mouse(&self) -> Vec2 {
+        self.pixels() / self.k + vec2(self.l, self.t)
+    }
+    /// The mouse on the window, seen the way the game is turned.
+    fn pixels(&self) -> Vec2 {
         let (x, y) = mouse_position();
-        vec2(x / self.k + self.l, y / self.k + self.t)
+        if self.turn { vec2(y, screen_width() - x) } else { vec2(x, y) }
     }
     /// Limits drawing to a box, until called with None.
     fn clip(&self, area: Option<Rect>) {
         let dpi = screen_dpi_scale();
         let px = area.map(|a| {
             let s = self.k * dpi;
-            (((a.x - self.l) * s) as i32, ((a.y - self.t) * s) as i32, (a.w * s) as i32, (a.h * s) as i32)
+            let (x, y, w, h) = ((a.x - self.l) * s, (a.y - self.t) * s, a.w * s, a.h * s);
+            let (x, y, w, h) = if self.turn { (screen_width() * dpi - y - h, x, h, w) } else { (x, y, w, h) };
+            (x as i32, y as i32, w as i32, h as i32)
         });
         unsafe { get_internal_gl().quad_gl.scissor(px) };
     }
@@ -243,6 +272,14 @@ struct App {
     over: f32,
     click: bool,
     mouse: Vec2,
+    /// Fingers are used, and on a small screen.
+    touch: bool,
+    phone: bool,
+    finger: phone::Finger,
+    /// How far the open page has slid up on a phone, and how fast it glides on.
+    page: Screen,
+    scroll: f32,
+    glide: f32,
     banner: (String, f32),
 }
 
@@ -254,6 +291,8 @@ fn menu_row(menu: Rect, i: usize) -> Rect {
 
 impl App {
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color, align: f32) -> f32 {
+        let short = self.touch.then(|| phone::keyless(s));
+        let s = short.as_deref().unwrap_or(s);
         let px = self.fit.k * screen_dpi_scale();
         let font_size = LETTERS.into_iter().find(|s| *s as f32 >= size * px * 0.95).unwrap_or(LETTERS[LETTERS.len() - 1]);
         let font_scale = size / font_size as f32;
@@ -291,6 +330,11 @@ impl App {
         (hot && self.click, lift)
     }
 
+    /// Tells the page how a round ended. See `src/stats.rs`.
+    fn tell_round(&mut self) {
+        let facts = self.game.round_facts(&[("casino_popup", Fact::Yes(self.pops())), ("auto", Fact::Yes(self.auto)), ("best", Fact::Num(self.best as f32))]);
+        save::tell("round_end", &facts);
+    }
     fn new_game(&mut self) {
         self.begin(Game::with(miniquad::date::now().to_bits(), &self.vault.perks));
         self.keep();
@@ -322,6 +366,8 @@ impl App {
         self.hit_ago = [9.0; 2];
         self.health = [0, 1].map(|i| self.game.bases[i].hp);
         self.screen = Screen::Play;
+        let facts = [("round", Fact::Num(self.game.round as f32)), ("best", Fact::Num(self.best as f32))];
+        save::tell("run_start", &stats::Notes::default().json(&facts));
     }
     /// Saves the run. Only used between rounds, so a round always restarts from its beginning.
     fn keep(&mut self) {
@@ -483,6 +529,7 @@ impl App {
                 }
                 Event::RoundStart => {
                     let round = self.game.round;
+                    save::tell("round_start", &format!("{{\"round\":{round}}}"));
                     let new = ENEMIES.into_iter().find(|k| rounds::unlocks(*k) == round && round > 1);
                     let boss = round % 10 == 0;
                     let line = match new {
@@ -497,6 +544,7 @@ impl App {
                     self.audio.play(s, 0.5);
                 }
                 Event::RoundEnd => {
+                    self.tell_round();
                     self.audio.play(&self.audio.fanfare, 0.4);
                     self.health = [0, 1].map(|i| self.game.bases[i].hp);
                     self.lost = [(0.0, 0.0); 2];
@@ -673,10 +721,12 @@ impl App {
             self.placing = None;
             self.chosen = None;
         }
-        if !self.click || self.mouse.y > PANEL - 18.0 || self.over_hud() {
+        // A finger may slide to the right place before it lets go.
+        let go = if self.touch && self.placing.is_some() { self.finger.up } else { self.click };
+        if !go || self.mouse.y > PANEL - 18.0 || self.over_hud() {
             return;
         }
-        let m = (self.mouse.x, self.mouse.y);
+        let m = (self.aim().x, self.aim().y);
         if let Some(what) = self.placing {
             let done = match what {
                 Placing::Tower(kind) => self.game.build(kind, m),
@@ -692,13 +742,14 @@ impl App {
         }
         if let Some(i) = self.chosen {
             let menu = self.tower_menu(i);
-            if self.over(menu) {
+            let m = self.point(&self.menu_fit());
+            if menu.contains(m) {
                 self.click = false;
-                if let Some(track) = TRACKS.into_iter().find(|t| self.over(menu_row(menu, *t as usize))) {
+                if let Some(track) = TRACKS.into_iter().find(|t| menu_row(menu, *t as usize).contains(m)) {
                     if !self.game.upgrade(i, track) {
                         self.audio.play(&self.audio.lose, 0.2);
                     }
-                } else if self.over(menu_row(menu, TRACKS.len())) {
+                } else if menu_row(menu, TRACKS.len()).contains(m) {
                     self.game.sell(i);
                     self.chosen = None;
                 }
@@ -709,28 +760,41 @@ impl App {
             .game
             .towers
             .iter()
-            .position(|t| (self.mouse - vec2(t.at.0, t.at.1 - 14.0)).length() < 26.0);
+            .position(|t| (self.mouse - vec2(t.at.0, t.at.1 - 14.0)).length() < if self.phone { 34.0 } else { 26.0 });
     }
     /// Whether the mouse is on the bars and buttons along the top.
     fn over_hud(&self) -> bool {
-        let f = self.fit;
-        let y = f.t + 12.0;
-        let hero = self.game.hero.is_some() && self.over(self.power_pill());
-        hero || [Rect::new(f.l + 14.0, y, 274.0, 64.0), Rect::new(f.r - 288.0, y, 274.0, 40.0), Rect::new(W / 2.0 - 187.0, y, 374.0, 76.0)]
-            .into_iter()
-            .any(|r| self.over(r))
+        let f = self.hud_fit();
+        let (y, m) = (f.t + 12.0, self.point(&f));
+        let hero = self.game.hero.is_some() && self.power_pill().contains(m);
+        let stop = self.touch && self.placing.is_some() && self.stop_button().contains(m);
+        hero || stop
+            || [Rect::new(f.l + 14.0, y, 274.0, 64.0), Rect::new(f.r - 288.0, y, 274.0, if self.phone { 80.0 } else { 40.0 }), Rect::new(W / 2.0 - 187.0, y, 374.0, if self.phone { 92.0 } else { 76.0 })]
+                .into_iter()
+                .any(|r| r.contains(m))
+    }
+    /// Puts back what is waiting for a place, where there is no right mouse button.
+    fn stop_button(&self) -> Rect {
+        let f = self.hud_fit();
+        let land = self.land();
+        let low = f.t + (PANEL - land.t) * land.k / f.k;
+        Rect::new(W / 2.0 - 80.0, low - 92.0, 160.0, 44.0)
     }
     /// Where the hero's power is used.
     fn power_pill(&self) -> Rect {
-        Rect::new(self.fit.l + 20.0, self.fit.t + 82.0, 196.0, 44.0)
+        let f = self.hud_fit();
+        Rect::new(f.l + 20.0, f.t + 82.0, 196.0, 44.0)
     }
     /// The upgrade menu of a chosen tower, beside it and inside the window.
     fn tower_menu(&self, i: usize) -> Rect {
+        let f = self.menu_fit();
+        let s = f.k / self.land().k;
         let at = self.game.towers[i].at;
+        let at = (at.0 / s, at.1 / s);
         let (w, h) = (292.0, 274.0);
-        let x = if at.0 + 34.0 + w < self.fit.r - 8.0 { at.0 + 34.0 } else { at.0 - 34.0 - w };
-        let top = self.fit.t + 84.0;
-        Rect::new(x, (at.1 - h / 2.0 - 10.0).clamp(top, (PANEL - 12.0 - h).max(top)), w, h)
+        let x = if at.0 + 34.0 + w < f.r - 8.0 { at.0 + 34.0 } else { at.0 - 34.0 - w };
+        let top = f.t + if self.phone { 102.0 } else { 84.0 };
+        Rect::new(x, (at.1 - h / 2.0 - 10.0).clamp(top, (PANEL / s - 12.0 - h).max(top)), w, h)
     }
 
     fn keys(&mut self) {
@@ -776,7 +840,7 @@ impl App {
                 }
             }
             Screen::Play if self.gambling && [Escape, Enter, P].into_iter().any(is_key_pressed) => self.visit(false),
-            Screen::Play if self.popup && !self.gambling && [C, Space].into_iter().any(is_key_pressed) => self.visit(true),
+            Screen::Play if self.pops() && !self.gambling && [C, Space].into_iter().any(is_key_pressed) => self.visit(true),
             Screen::Play if self.gambling => self.casino_keys(),
             Screen::Play => {
                 let keys = [Key1, Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9];
@@ -905,10 +969,14 @@ impl App {
             }
         }
     }
+    /// Whether the casino is a room of its own. A phone has no space beside the battle.
+    fn pops(&self) -> bool {
+        self.popup || self.phone
+    }
     /// Opens the pop-up casino, or leaves it. A bet has to end first.
     fn visit(&mut self, inside: bool) {
         if !self.game.betting() {
-            self.gambling = inside && self.popup;
+            self.gambling = inside && self.pops();
             self.placing = None;
             self.chosen = None;
             self.dragging = false;
@@ -931,6 +999,7 @@ impl App {
             }
             if self.game.phase == Phase::Over {
                 if self.over == 0.0 {
+                    self.tell_round();
                     self.bank();
                     save::put(save::Slot::Run, "");
                     self.saved.clear();
@@ -1206,16 +1275,17 @@ impl App {
             draw_poly(p.x, p.y, 16, 11.0, 0.0, rgb(0x8d8078));
         }
 
-        if let Some(what) = self.placing.filter(|_| self.mouse.y < PANEL) {
-            let at = (self.mouse.x, self.mouse.y);
+        if let Some(what) = self.placing.filter(|_| self.mouse.y < PANEL && self.mouse.y > f.t) {
+            let mouse = self.aim();
+            let at = (mouse.x, mouse.y);
             let (free, range) = match what {
                 Placing::Tower(kind) => (g.can_tower(kind) && g.free_spot(at), tower_stats(kind, 0).range),
                 Placing::Hero(hero) => (g.hero_fits(hero, at), hero::stats(g.hero_level).range),
             };
             let ok = free && !self.over_hud();
-            reach(self.mouse, range, if ok { CREAM } else { RED });
+            reach(mouse, range, if ok { CREAM } else { RED });
             let cloth = if ok { team(Side::Player) } else { RED };
-            let fig = |s| Fig::new(self.mouse.x, self.mouse.y + 8.0, 1.0, s);
+            let fig = |s| Fig::new(mouse.x, mouse.y + 8.0, 1.0, s);
             match what {
                 Placing::Tower(kind) => fig(FIGURE).tower(kind, 0, cloth, 0.0),
                 Placing::Hero(hero) => fig(HERO).hero(hero, cloth, 0.0),
@@ -1352,18 +1422,19 @@ impl App {
             // Say why the bar is going down.
             if g.phase == Phase::Battle && self.hit_ago[i] < 1.5 {
                 let why = if i == 0 { "Enemies are hitting your base" } else { "Your troops are hitting the base" };
-                self.loud(why, x + BAR * align, y + if i == 1 { 82.0 } else if g.hero.is_some() { 126.0 } else { 76.0 }, 18.0, rgb(0xffb09f), align);
+                self.loud(why, x + BAR * align, y + if i == 1 { if self.phone { 94.0 } else { 82.0 } } else if g.hero.is_some() { 126.0 } else { 76.0 }, 18.0, rgb(0xffb09f), align);
             }
         }
         // Diamonds, which open the page of permanent upgrades
-        let r = Rect::new(self.fit.r - 20.0 - 176.0, self.fit.t + 52.0, 176.0, 26.0);
+        let r = Rect::new(self.fit.r - 20.0 - 176.0, self.fit.t + 52.0, 176.0, if self.phone { 36.0 } else { 26.0 });
         let hot = self.over(r) && self.screen == Screen::Play;
         rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 10.0, INK);
         rrect(r.x, r.y, r.w, r.h, 8.0, if hot { rgb(0x3f7fa3) } else { rgb(0x2f5f7d) });
-        gem(r.x + 18.0, r.y + 13.0, 8.5);
+        let mid = r.y + r.h / 2.0;
+        gem(r.x + 18.0, mid, 8.5);
         let n = self.vault.gems + g.gems;
-        let w = self.text(&format!("{n}"), r.x + 34.0, r.y + 19.5, 18.0, CREAM, 0.0);
-        self.text("Upgrades", r.x + 44.0 + w, r.y + 19.0, 15.0, CREAM, 0.0);
+        let w = self.text(&format!("{n}"), r.x + 34.0, mid + 6.5, 18.0, CREAM, 0.0);
+        self.text("Upgrades", r.x + 44.0 + w, mid + 6.0, 15.0, CREAM, 0.0);
         if hot && self.click {
             self.click = false;
             return self.show(Screen::Vault);
@@ -1394,7 +1465,19 @@ impl App {
         self.loud(&format!("Round {}: {left}", g.round), W / 2.0, self.fit.t + 42.0, 28.0, CREAM, 0.5);
 
         if self.placing.is_some() {
-            self.loud("Click anywhere beside the path. Right click to cancel", W / 2.0, PANEL - 18.0, 21.0, CREAM, 0.5);
+            if self.touch {
+                let r = self.stop_button();
+                self.loud("Tap or slide to a place beside the path", W / 2.0, r.y + 74.0, 21.0, CREAM, 0.5);
+                let (hit, lift) = self.button(r, CREAM, true);
+                self.text("Cancel", r.x + 80.0, r.y + 30.0 + lift, 23.0, INK, 0.5);
+                if hit && self.screen == Screen::Play {
+                    self.placing = None;
+                    self.click = false;
+                    self.finger.up = false;
+                }
+            } else {
+                self.loud("Click anywhere beside the path. Right click to cancel", W / 2.0, PANEL - 18.0, 21.0, CREAM, 0.5);
+            }
         } else if g.betting() && g.phase == Phase::Battle && self.banner.1 >= 2.8 && self.screen == Screen::Play {
             self.loud("Battle slowed while your bet runs", W / 2.0, 112.0, 21.0, CREAM, 0.5);
         }
@@ -1405,7 +1488,7 @@ impl App {
         }
 
         if let Some(left) = g.siege.filter(|_| g.enemies_left() == 0) {
-            let r = Rect::new(W / 2.0 - 132.0, self.fit.t + 98.0, 264.0, 38.0);
+            let r = Rect::new(W / 2.0 - 132.0, self.fit.t + if self.phone { 112.0 } else { 98.0 }, 264.0, 38.0);
             let (hit, lift) = self.button(r, CREAM, true);
             self.text(&format!("Pull back (Z), {:.0} s left", left.ceil()), r.x + 132.0, r.y + 25.0 + lift, 18.0, INK, 0.5);
             if hit && self.screen == Screen::Play {
@@ -1431,7 +1514,7 @@ impl App {
             Fig::new(r.x + 23.0, r.y + 39.0, 1.0, 0.52).hero(p.hero, team(Side::Player), 0.0).draw(0.0, false);
             let line = match () {
                 _ if !known => format!("Level {}, power at {}", g.hero_level, hero::POWER_AT),
-                _ if ready => format!("Level {}: press X", g.hero_level),
+                _ if ready => format!("Level {}: {}", g.hero_level, if self.touch { "tap to use" } else { "press X" }),
                 _ if working.is_some() => format!("Working: {:.1} s left", working.unwrap_or(0.0)),
                 _ if g.phase == Phase::Battle => format!("Level {}: in {:.0} s", g.hero_level, g.rest.ceil()),
                 _ => format!("Level {}", g.hero_level),
@@ -1439,7 +1522,9 @@ impl App {
             self.text(a.power, r.x + 48.0, r.y + 19.0, 18.0, CREAM, 0.0);
             self.text(&line, r.x + 48.0, r.y + 36.0, 14.0, CREAM, 0.0);
             if self.over(r) && self.screen == Screen::Play {
-                self.hero_sheet(p.hero, r.x, r.y + r.h + 10.0);
+                if !self.touch || self.finger.held > 0.3 {
+                    self.hero_sheet(p.hero, r.x, r.y + r.h + 10.0);
+                }
                 if self.click {
                     self.game.use_power();
                     self.click = false;
@@ -1452,10 +1537,14 @@ impl App {
         let speed = format!("Speed {}x (F)", g.speed);
         let auto = if self.auto { "Auto on (G)" } else { "Auto off (G)" };
         for (i, label) in ["Pause", &speed, auto, "Tech (T)"].iter().enumerate() {
-            let r = Rect::new(W / 2.0 - 245.0 + i as f32 * 124.0, self.fit.t + 56.0, 118.0, 28.0);
+            let r = if self.phone {
+                Rect::new(W / 2.0 - 183.0 + i as f32 * 92.0, self.fit.t + 56.0, 88.0, 42.0)
+            } else {
+                Rect::new(W / 2.0 - 245.0 + i as f32 * 124.0, self.fit.t + 56.0, 118.0, 28.0)
+            };
             let hot = self.over(r);
             rrect(r.x, r.y, r.w, r.h, 12.0, fade(INK, if hot { 0.9 } else { 0.72 }));
-            self.text(label, r.x + r.w / 2.0, r.y + 20.0, 18.0, CREAM, 0.5);
+            self.text(label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 6.0, 18.0, CREAM, 0.5);
             if hot && self.click && self.screen == Screen::Play {
                 match i {
                     0 => self.screen = Screen::Paused,
@@ -1495,6 +1584,9 @@ impl App {
     }
 
     fn draw_panel(&mut self) {
+        if self.phone {
+            return self.draw_strip();
+        }
         let f = self.fit;
         draw_rectangle(f.l, PANEL, f.r - f.l, f.b - PANEL, FELT);
         draw_rectangle(f.l, PANEL - 5.0, f.r - f.l, 12.0, INK);
@@ -1528,7 +1620,7 @@ impl App {
         // The casino, with its own scale
         let mouse = self.mouse;
         self.fit = f.shrunk(CASINO, W - 14.0, f.r - 14.0);
-        self.mouse = self.fit.mouse();
+        self.mouse = self.point(&self.fit);
         set_camera(&self.fit.camera(Vec2::ZERO));
         if self.popup {
             self.draw_door();
@@ -1762,16 +1854,7 @@ impl App {
         draw_poly(r.x + 14.0, y + 42.0, 24, 9.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
         self.text(TOWER_KEYS[i].1, r.x + 14.0, y + 47.0, 13.5, CREAM, 0.5);
         Fig::new(mid + 4.0, y + 101.0, 1.0, 1.0).tower(kind, 0, team(Side::Player), 0.0).draw(0.0, !on);
-        let lines = match kind {
-            TowerKind::Spear => ["Quick shots.", "Hits balloons."],
-            TowerKind::Boulder => ["Blasts groups", "on the ground."],
-            TowerKind::Tar => ["Slows groups", "on the ground."],
-            TowerKind::Storm => ["Zaps groups", "and balloons."],
-            TowerKind::Forge => ["Towers near it", "hit 20% harder."],
-            TowerKind::Drum => ["Troops near it", "hit 20% harder."],
-            TowerKind::Mint => ["Pays gold after", "each round."],
-        };
-        for (n, line) in lines.iter().enumerate() {
+        for (n, line) in tower_about(kind).iter().enumerate() {
             self.text(line, mid, y + 123.0 + n as f32 * 15.0, 13.0, rgb(0x4a3430), 0.5);
         }
         if known {
@@ -1976,7 +2059,7 @@ impl App {
         let c = if on { CREAM } else { rgb(0xc9b3a8) };
         let (hit, lift) = self.button(r, RED, on);
         self.text(if matches!(self.parlor, Parlor::Slots | Parlor::Roulette) { "SPIN" } else { "DEAL" }, r.x + 79.0, r.y + 58.0 + lift, 50.0, c, 0.5);
-        let hint = if on || busy || self.game.phase == Phase::Over { "Space bar" } else { "Not enough gold" };
+        let hint = if on || busy || self.game.phase == Phase::Over { if self.touch { "" } else { "Space bar" } } else { "Not enough gold" };
         self.text(hint, r.x + 79.0, r.y + 88.0 + lift, 18.0, c, 0.5);
         if hit && live {
             self.bet();
@@ -1988,7 +2071,7 @@ impl App {
         let grab = Rect::new(r.x - 14.0, r.y - 6.0, r.w + 28.0, r.h + 12.0);
         if !on || !is_mouse_button_down(MouseButton::Left) {
             self.dragging = false;
-        } else if self.click && self.over(grab) {
+        } else if self.finger.press && self.over(grab) {
             self.dragging = true;
             self.click = false;
         }
@@ -2179,7 +2262,7 @@ impl App {
         draw_rectangle(f.l, f.t, f.r - f.l, f.b - f.t, fade(rgb(0x1f0a12), a));
     }
     fn sheet(&self, w: f32, h: f32) -> (f32, f32) {
-        let (x, y) = ((W - w) / 2.0, (self.fit.t + self.fit.b - h) / 2.0);
+        let (x, y) = ((W - w) / 2.0, if self.phone { 12.0 } else { (self.fit.t + self.fit.b - h) / 2.0 });
         rrect(x - 5.0, y - 5.0, w + 10.0, h + 14.0, 27.0, INK);
         rrect(x, y, w, h, 22.0, rgb(0xa92a2c));
         rrect(x + 18.0, y + 18.0, w - 36.0, h - 36.0, 12.0, CREAM);
@@ -2314,9 +2397,9 @@ impl App {
     }
 
     fn frame(&mut self) {
-        self.fit = Fit::now(!self.on_home());
-        self.mouse = self.fit.mouse();
-        self.click = is_mouse_button_pressed(MouseButton::Left);
+        self.feel(get_frame_time().min(0.1));
+        self.fit = Fit::now(!self.on_home(), self.phone);
+        self.mouse = self.point(&self.fit);
         self.update(get_frame_time().min(0.1));
 
         if self.on_home() {
@@ -2334,32 +2417,32 @@ impl App {
         self.click = click && live;
         self.draw_sparks(false);
         self.draw_panel();
-        self.draw_hud();
-        self.draw_tower_menu();
+        self.within(self.hud_fit(), App::draw_hud);
+        self.within(self.menu_fit(), |a| a.draw_tower_menu());
         if live {
-            self.draw_break();
+            self.within(if self.folded { self.hud_fit() } else { self.break_fit() }, App::draw_break);
             self.map_clicks();
         }
         self.click = click && !live;
         if self.gambling {
-            self.draw_room();
+            self.within(if self.phone { self.room_fit() } else { self.fit }, App::draw_room);
         }
-        match self.screen {
-            Screen::Home => {}
-            Screen::Tech => self.draw_tech(),
-            Screen::Help => self.draw_help(),
-            Screen::Enemies => self.draw_enemies(),
-            Screen::Paused => self.draw_paused(),
-            Screen::Odds => self.draw_odds(),
-            Screen::Age => self.draw_age(),
-            Screen::Vault => self.draw_vault(),
-            Screen::Settings => self.draw_settings(),
-            Screen::Play if self.game.phase == Phase::Over => self.draw_end(),
-            Screen::Play => {}
-        }
+        self.draw_sheet();
     }
 }
 
+/// What a tower does, in two short lines.
+fn tower_about(kind: TowerKind) -> [&'static str; 2] {
+    match kind {
+        TowerKind::Spear => ["Quick shots.", "Hits balloons."],
+        TowerKind::Boulder => ["Blasts groups", "on the ground."],
+        TowerKind::Tar => ["Slows groups", "on the ground."],
+        TowerKind::Storm => ["Zaps groups", "and balloons."],
+        TowerKind::Forge => ["Towers near it", "hit 20% harder."],
+        TowerKind::Drum => ["Troops near it", "hit 20% harder."],
+        TowerKind::Mint => ["Pays gold after", "each round."],
+    }
+}
 /// The spot on the map this far along the path.
 fn place(along: f32) -> Vec2 {
     let p = map::at(along);
@@ -2458,7 +2541,7 @@ async fn main() {
     LETTERS.iter().for_each(|s| font.populate_font_cache(&all, *s));
     let mut app = App {
         font,
-        fit: Fit::now(false),
+        fit: Fit::now(false, false),
         audio: Audio::load().await,
         game: Game::new(1),
         screen: Screen::Home,
@@ -2504,6 +2587,12 @@ async fn main() {
         over: 0.0,
         click: false,
         mouse: Vec2::ZERO,
+        touch: false,
+        phone: false,
+        finger: Default::default(),
+        page: Screen::Home,
+        scroll: 0.0,
+        glide: 0.0,
         banner: (String::new(), 9.0),
     };
     if save::get(save::Slot::Vault).is_none() {
