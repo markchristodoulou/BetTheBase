@@ -153,6 +153,9 @@ enum Screen {
     Age,
 }
 
+/// The sizes letters are drawn in, in pixels. The nearest larger one is scaled down.
+const LETTERS: [u16; 12] = [12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160];
+
 struct App {
     font: Font,
     fit: Fit,
@@ -222,8 +225,7 @@ fn menu_row(menu: Rect, i: usize) -> Rect {
 impl App {
     fn text(&self, s: &str, x: f32, y: f32, size: f32, c: Color, align: f32) -> f32 {
         let px = self.fit.k * screen_dpi_scale();
-        // Few different sizes, so that the letters keep fitting in one texture.
-        let font_size = ((size * px / 4.0).ceil() * 4.0).clamp(8.0, 400.0) as u16;
+        let font_size = LETTERS.into_iter().find(|s| *s as f32 >= size * px * 0.95).unwrap_or(LETTERS[LETTERS.len() - 1]);
         let font_scale = size / font_size as f32;
         let w = measure_text(s, Some(&self.font), font_size, font_scale).width;
         draw_text_ex(
@@ -708,6 +710,9 @@ impl App {
                 }
                 if is_key_pressed(Space) {
                     self.bet();
+                }
+                if is_key_pressed(Backspace) && !self.game.queue.is_empty() {
+                    self.cancel(self.game.queue.len() - 1);
                 }
                 if is_key_pressed(X) {
                     self.game.use_power();
@@ -1246,35 +1251,28 @@ impl App {
 
         // Purse, the two sets of cards, and army size
         let (left, right) = self.shelf();
-        coin(left + 18.0, 495.0, 15.0);
-        self.text(&num(self.game.gold.floor()), left + 40.0, 507.0, 34.0, rgb(0xffd666), 0.0);
+        coin(left + 14.0, 486.0, 11.5);
+        self.text(&num(self.game.gold.floor()), left + 31.0, 496.0, 28.0, rgb(0xffd666), 0.0);
+        self.text(&format!("Army {} of {}", self.game.army(), self.game.army_max()), left + 3.0, 511.0, 14.5, CREAM, 0.0);
         for (i, (label, tab)) in [("Troops", Cards::Troops), ("Towers", Cards::Towers), ("Heroes", Cards::Heroes)].into_iter().enumerate() {
-            let r = Rect::new(left + 184.0 + i as f32 * 118.0, 479.0, 110.0, 30.0);
+            let r = Rect::new(left + 134.0 + i as f32 * 89.0, 479.0, 82.0, 30.0);
             let open = self.shelf_tab == tab;
             let hot = !open && self.over(r);
             rrect(r.x - 2.5, r.y - 2.5, r.w + 5.0, r.h + 5.0, 12.0, INK);
             rrect(r.x, r.y, r.w, r.h, 10.0, if open { GOLD } else if hot { rgb(0xb8443c) } else { rgb(0x8a2a38) });
-            self.text(label, r.x + r.w / 2.0, r.y + 22.0, 20.0, if open { INK } else { CREAM }, 0.5);
+            self.text(label, r.x + r.w / 2.0, r.y + 21.5, 18.0, if open { INK } else { CREAM }, 0.5);
             if hot && self.click && self.screen == Screen::Play {
                 self.shelf_tab = tab;
                 self.placing = None;
                 self.click = false;
             }
         }
-        let g = &self.game;
-        let army = format!("Army {} of {}", g.army(), g.army_max());
-        let army = match g.bases[0].bench.len() {
-            0 => army,
-            n if g.phase == Phase::Break => format!("{army}, {n} ready"),
-            n => format!("{army}, {n} coming"),
-        };
-        self.text(&army, right, 502.0, 20.0, CREAM, 1.0);
-
         match self.shelf_tab {
             Cards::Troops => self.troop_cards(),
             Cards::Towers => (0..TOWERS.len()).for_each(|i| self.tower_card(i)),
             Cards::Heroes => self.hero_cards(),
         }
+        self.draw_queue(left + 404.0, right);
 
         // The casino, with its own scale
         let mouse = self.mouse;
@@ -1292,6 +1290,70 @@ impl App {
     fn shelf(&self) -> (f32, f32) {
         (self.fit.l + 20.0, self.fit.r - 500.0)
     }
+    /// The troops in training, the first one on the left. A click takes one out again.
+    fn draw_queue(&mut self, left: f32, right: f32) {
+        let (top, high) = (474.0, 37.0);
+        let gap = 4.0;
+        // The first place is wider, with room for a name and a bar.
+        let small = ((right - left - 98.0) / (QUEUE_MAX - 1) as f32 - gap).min(44.0);
+        let first = right - left - (small + gap) * (QUEUE_MAX - 1) as f32;
+        let mut away = None;
+        for i in 0..QUEUE_MAX {
+            let x = if i == 0 { left } else { left + first + gap + (i - 1) as f32 * (small + gap) };
+            let r = Rect::new(x, top, if i == 0 { first } else { small }, high);
+            let g = &self.game;
+            let Some(order) = g.queue.get(i) else {
+                rrect(r.x, r.y, r.w, r.h, 8.0, rgb(0x3f0d1c));
+                if i == 0 {
+                    self.text("Training", r.x + r.w / 2.0, r.y + 16.0, 13.5, fade(CREAM, 0.6), 0.5);
+                    self.text("queue", r.x + r.w / 2.0, r.y + 30.0, 13.5, fade(CREAM, 0.6), 0.5);
+                }
+                continue;
+            };
+            let (kind, age) = (order.kind, g.troop_age(order.kind));
+            let hot = self.over(r) && self.screen == Screen::Play;
+            rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 9.0, INK);
+            rrect(r.x, r.y, r.w, r.h, 7.0, if hot { rgb(0xf3b8a4) } else if i == 0 { CREAM } else { rgb(0xe6d3b3) });
+            let long = if places(kind) > 1 && kind != Kind::Strong { 0.7 } else { 1.0 };
+            let size = (30.0 / tall(kind)).min(0.5) * long;
+            let foot = if i == 0 { r.x + 18.0 } else { r.x + r.w / 2.0 - 1.0 };
+            Fig::new(foot, r.y + 34.0, 1.0, size).unit(kind, age, team(Side::Player), 0.0, 0.0).draw(0.0, false);
+            if i == 0 {
+                let label = name(kind, age);
+                let (x, w) = (r.x + 36.0, r.w - 41.0);
+                self.text(label.split(' ').next_back().unwrap_or(label), x, r.y + 18.0, if label.len() > 9 { 11.0 } else { 12.5 }, INK, 0.0);
+                rrect(x, r.y + 24.0, w, 8.0, 4.0, rgb(0xcbb48f));
+                rrect(x, r.y + 24.0, (w * g.trained()).max(8.0), 8.0, 4.0, rgb(0x2f8f6b));
+            }
+            // A small cross says it can be taken out.
+            let (cx, cy) = (r.x + r.w - 3.0, r.y + 2.0);
+            draw_poly(cx, cy, 20, 7.0, 0.0, INK);
+            draw_poly(cx, cy, 20, 5.5, 0.0, if hot { RED } else { rgb(0x8a5a50) });
+            for d in [-1.0, 1.0] {
+                draw_line(cx - 2.4, cy - 2.4 * d, cx + 2.4, cy + 2.4 * d, 1.6, CREAM);
+            }
+            if hot {
+                away = Some((i, r, format!("Cancel {}: get {} of {} gold back", name(kind, age).to_lowercase(), num(g.cancel_price(i)), num(order.paid))));
+            }
+        }
+        if let Some((i, r, line)) = away {
+            let w = line.len() as f32 * 7.6 + 24.0;
+            let x = (r.x + r.w / 2.0 - w / 2.0).min(right - w);
+            rrect(x - 2.5, 429.5, w + 5.0, 33.0, 11.0, INK);
+            rrect(x, 432.0, w, 28.0, 9.0, CREAM);
+            self.text(&line, x + w / 2.0, 451.5, 16.0, INK, 0.5);
+            if self.click {
+                self.cancel(i);
+                self.click = false;
+            }
+        }
+    }
+    fn cancel(&mut self, i: usize) {
+        if self.game.cancel(i) {
+            self.audio.play(&self.audio.coin, 0.3);
+        }
+    }
+
     /// Nine troops in three groups, one for each type.
     fn troop_cards(&mut self) {
         let mut tip = None;
@@ -1370,7 +1432,7 @@ impl App {
         let w = self.text(&num(g.price(kind)), mid + 8.0, y + 143.0, 20.0, if on { INK } else { rgb(0x7d5a50) }, 0.5);
         coin(mid - w / 2.0 - 4.0, y + 136.0, 7.5);
         let badge_at = vec2(r.x + r.w - 8.0, r.y + 1.0);
-        let n = g.queue.iter().filter(|k| **k == kind).count() + waiting;
+        let n = waiting;
         if n > 0 {
             draw_poly(badge_at.x, badge_at.y, 24, 11.5, 0.0, INK);
             draw_poly(badge_at.x, badge_at.y, 24, 9.0, 0.0, RED);
@@ -1379,11 +1441,6 @@ impl App {
             rrect(badge_at.x - 30.0, badge_at.y - 10.0, 38.0, 20.0, 9.0, INK);
             rrect(badge_at.x - 28.0, badge_at.y - 8.0, 34.0, 16.0, 7.0, GOLD);
             self.text("New", badge_at.x - 11.0, badge_at.y + 5.0, 14.0, INK, 0.5);
-        }
-        if g.queue.front() == Some(&kind) {
-            let k = g.train_t / g.train_time(kind);
-            rrect(r.x + 8.0, r.y + 147.0, r.w - 16.0, 5.0, 2.5, rgb(0xcbb48f));
-            rrect(r.x + 8.0, r.y + 147.0, ((r.w - 16.0) * k).max(5.0), 5.0, 2.5, cloth);
         }
         if waiting > 0 {
             let (cx, cy) = (r.x + 9.0, r.y + 3.0);
@@ -2087,6 +2144,10 @@ fn prize_text(o: Outcome, age: usize, bet: f32) -> String {
 #[macroquad::main(conf)]
 async fn main() {
     let font = load_ttf_font_from_bytes(include_bytes!("../assets/LilitaOne-Regular.ttf")).expect("bundled font");
+    // All letters are drawn into their texture before the first frame. If the texture had to grow
+    // in the middle of a frame, every letter would turn into a black block.
+    let all: Vec<char> = (' '..='~').chain("Öé".chars()).collect();
+    LETTERS.iter().for_each(|s| font.populate_font_cache(&all, *s));
     let mut app = App {
         font,
         fit: Fit::now(false),

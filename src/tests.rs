@@ -81,7 +81,7 @@ fn any_bet_from_one_gold_to_all_of_it() {
 fn the_battle_waits_between_rounds_but_the_casino_does_not() {
     let mut g = Game::new(9);
     g.gold = 500.0;
-    assert!(g.buy(Kind::Melee) && g.bases[0].bench.len() == 1);
+    assert!(g.buy(Kind::Melee) && g.queue.len() == 1);
     g.start_hand(Rules::Roulette(Spot::Red));
     run(&mut g, 6.0);
     assert!(!g.betting() && g.phase == Phase::Break);
@@ -443,7 +443,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
             };
             g.buy(kind);
         }
-        if g.phase == Phase::Break && !g.betting() && ticks % 240 == 0 {
+        if g.phase == Phase::Break && !g.betting() && ticks % 240 == 0 && g.queue.len() < 2 {
             g.start_round();
         }
     }
@@ -549,12 +549,46 @@ fn every_type_beats_one_and_loses_to_one() {
 fn dismissing_makes_room_but_never_profit() {
     let mut g = Game::new(4);
     g.buy(Kind::Melee);
+    assert!(!g.dismiss(Kind::Melee), "still in training");
+    run(&mut g, 3.0);
     let gold = g.gold;
     assert!(g.dismiss(Kind::Melee) && !g.dismiss(Kind::Melee));
     assert!(g.army() == 0 && g.gold > gold && g.gold < START_GOLD);
     g.buy(Kind::Melee);
+    run(&mut g, 3.0);
     g.start_round();
     assert!(!g.dismiss(Kind::Melee), "only between rounds");
+}
+
+#[test]
+fn the_queue_trains_in_turn_and_gives_most_gold_back() {
+    let mut g = Game::new(4);
+    g.gold = 1000.0;
+    for kind in [Kind::Heavy, Kind::Melee, Kind::Ranged] {
+        assert!(g.buy(kind));
+    }
+    let left = 1000.0 - 135.0;
+    assert_eq!((g.gold, g.army()), (left, 5));
+    run(&mut g, 1.0);
+    assert!(g.trained() > 0.0 && g.bases[0].bench.is_empty());
+    // The saved game keeps the orders.
+    assert_eq!(Game::load(&g.save(), 1).unwrap().queue, g.queue);
+    // The fee is a fifth of the price, and the next one starts afresh.
+    assert!(g.cancel(0) && !g.cancel(2));
+    assert_eq!((g.gold, g.army(), g.trained()), (left + 80.0, 2, 0.0));
+    // A round can start early. The rest trains on, and what is not done by the end stays in the queue.
+    g.start_round();
+    run(&mut g, 4.5);
+    assert_eq!((g.count(Side::Player), g.queue.len()), (1, 1));
+    g.bases[1].hp = 0.0;
+    g.step();
+    assert!(g.phase == Phase::Break && g.queue.len() == 1 && g.bases[0].bench.len() == 1);
+    run(&mut g, 3.0);
+    assert!(g.queue.is_empty() && g.bases[0].bench.len() == 2);
+    // A price that went up in the meantime does not pay out.
+    g.buy(Kind::Melee);
+    g.techs.0[Tech::FighterUp as usize] = 1;
+    assert!(g.price(Kind::Melee) > 15.0 && g.cancel_price(0) == 12.0);
 }
 
 #[test]
@@ -566,6 +600,7 @@ fn newer_troops_join_in_turn_and_do_their_jobs() {
     assert!(KINDS.iter().all(|k| g.can_buy(*k)));
     assert!(KINDS.iter().enumerate().all(|(i, k)| *k as usize == i), "saves store the place in the list");
     g.buy(Kind::Ram);
+    run(&mut g, 5.0);
     assert_eq!(Game::load(&g.save(), 1).unwrap().bases[0].bench, [(Kind::Ram, false)]);
 
     let field = |kinds: &[(Side, Kind, f32)]| {

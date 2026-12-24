@@ -26,7 +26,12 @@ pub const STEP: f32 = 1.0 / 60.0;
 /// Battle speed compared with the casino's clock, normally and while a bet is running.
 const PACE: f32 = 0.55;
 const PACE_BETTING: f32 = 0.25;
-pub const QUEUE_MAX: usize = 5;
+/// Orders that fit in the queue.
+pub const QUEUE_MAX: usize = 8;
+/// Part of the price that comes back for an order taken out of the queue.
+pub const CANCEL_BACK: f32 = 0.8;
+/// How fast troops train between rounds, compared with the casino's clock.
+const PACE_BREAK: f32 = 1.5;
 /// Troops won on the slots may push an army past its limit by this many.
 const EXTRA_MAX: usize = 10;
 const ENEMIES_MAX: usize = 26;
@@ -264,6 +269,13 @@ pub struct Report {
     pub flawless: bool,
 }
 
+/// A troop that is paid for and waits to be trained.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Order {
+    pub kind: Kind,
+    pub paid: f32,
+}
+
 pub struct Base {
     pub hp: f32,
     pub max_hp: f32,
@@ -309,7 +321,7 @@ pub struct Game {
     pub guns: [f32; 3],
     pub shots: Vec<Shot>,
     pub meteors: Vec<Meteor>,
-    pub queue: VecDeque<Kind>,
+    pub queue: VecDeque<Order>,
     pub train_t: f32,
     /// Enemies of this round that have not marched yet.
     pub wave: VecDeque<Kind>,
@@ -467,12 +479,10 @@ impl Game {
         // Survivors go home and march again next round.
         let mut home: Vec<(Kind, bool)> =
             self.units.iter().filter(|u| u.side == Side::Player).map(|u| (u.kind, u.giant)).collect();
-        home.extend(self.queue.drain(..).map(|k| (k, false)));
         home.extend(self.bases[0].bench.drain(..));
         home.truncate(BENCH_MAX);
         self.bases[0].bench = home.into();
         self.bases[1].bench.clear();
-        self.train_t = 0.0;
         self.units.clear();
         self.shots.clear();
         self.meteors.clear();
@@ -541,7 +551,7 @@ impl Game {
     pub fn army(&self) -> usize {
         let out = self.units.iter().filter(|u| u.side == Side::Player).map(|u| u.kind);
         let waiting = self.bases[0].bench.iter().map(|b| b.0);
-        out.chain(self.queue.iter().copied()).chain(waiting).map(places).sum()
+        out.chain(self.queue.iter().map(|o| o.kind)).chain(waiting).map(places).sum()
     }
     /// Whether this troop has joined yet. A new one comes in each of the first rounds.
     pub fn joined(&self, kind: Kind) -> bool {
@@ -558,16 +568,30 @@ impl Game {
         if !self.can_buy(kind) {
             return false;
         }
-        self.gold -= self.price(kind);
-        if self.phase == Phase::Break {
-            // There is time to train everyone before the next round.
-            let giant = self.lucky_giant(0.0);
-            self.bases[0].bench.push_back((kind, giant));
-            self.events.push(Event::Spawn);
-        } else {
-            self.queue.push_back(kind);
+        let paid = self.price(kind);
+        self.gold -= paid;
+        self.queue.push_back(Order { kind, paid });
+        true
+    }
+    /// Gold for taking an order out of the queue.
+    pub fn cancel_price(&self, i: usize) -> f32 {
+        self.queue.get(i).map_or(0.0, |o| (o.paid * CANCEL_BACK).floor())
+    }
+    /// Takes an order out of the queue. The next one starts from the beginning.
+    pub fn cancel(&mut self, i: usize) -> bool {
+        if self.phase == Phase::Over || i >= self.queue.len() {
+            return false;
+        }
+        self.gold += self.cancel_price(i);
+        self.queue.remove(i);
+        if i == 0 {
+            self.train_t = 0.0;
         }
         true
+    }
+    /// How far the first order is, from 0 to 1.
+    pub fn trained(&self) -> f32 {
+        self.queue.front().map_or(0.0, |o| (self.train_t / self.train_time(o.kind)).min(1.0))
     }
     /// Health and damage of a troop with every tech applied.
     pub fn strength(&self, kind: Kind) -> (f32, f32) {
@@ -941,6 +965,8 @@ impl Game {
         self.spin_step();
         self.table_step();
         if self.phase != Phase::Battle {
+            self.dt = STEP * PACE_BREAK;
+            self.train();
             return;
         }
         let want = if self.betting() { PACE_BETTING } else { PACE * self.speed };
@@ -974,7 +1000,7 @@ impl Game {
     }
 
     fn train(&mut self) {
-        let Some(&kind) = self.queue.front() else {
+        let Some(&Order { kind, .. }) = self.queue.front() else {
             self.train_t = 0.0;
             return;
         };
@@ -983,7 +1009,12 @@ impl Game {
             self.train_t = 0.0;
             self.queue.pop_front();
             let giant = self.lucky_giant(0.0);
-            self.spawn(Side::Player, kind, giant);
+            if self.phase == Phase::Break {
+                self.bases[0].bench.push_back((kind, giant));
+                self.events.push(Event::Spawn);
+            } else {
+                self.spawn(Side::Player, kind, giant);
+            }
         }
     }
 
@@ -1411,6 +1442,7 @@ impl Game {
             format!("techs {}", self.techs.save()),
             format!("towers {}", join(towers.collect())),
             format!("bench {}", join(bench.collect())),
+            format!("queue {}", join(self.queue.iter().map(|o| format!("{}:{}", o.kind as usize, o.paid)).collect())),
             format!("hero {}", self.hero.iter().map(|p| format!("{}:{}:{}:{}", p.hero as usize, p.at.0, p.at.1, p.spent)).collect::<String>()),
             format!("fame {}", self.hero_level),
             format!("tally {},{},{},{},{}", t.bets, t.wagered, t.gold_won, t.units_won, t.kills),
@@ -1465,6 +1497,12 @@ impl Game {
         for b in get("bench")?.split(',').filter(|b| !b.is_empty()) {
             let (k, giant) = b.split_once(':')?;
             g.bases[0].bench.push_back((*KINDS.get(k.parse::<usize>().ok()?)?, giant == "1"));
+        }
+        // Until the queue ran on between rounds it was not saved.
+        for o in get("queue").unwrap_or("").split(',').filter(|o| !o.is_empty()).take(QUEUE_MAX) {
+            let (k, paid) = o.split_once(':')?;
+            let paid = paid.parse().ok().filter(|p: &f32| p.is_finite() && *p >= 0.0)?;
+            g.queue.push_back(Order { kind: *KINDS.get(k.parse::<usize>().ok()?)?, paid });
         }
         // Heroes came later, so these two lines may be missing.
         g.hero_level = num("fame").map_or(1, |n| (n as u32).max(1));

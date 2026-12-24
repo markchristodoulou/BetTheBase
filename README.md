@@ -25,6 +25,7 @@ There are nine troops, three of each type, and a new one joins in each of rounds
 - Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), log ram (breaks bases, 2 places).
 
 Every troop has its own six forms, one for each age, and a skill in the tech tree.
+Troops train one after another in the queue above the cards, also between rounds. Click one in the queue to cancel it: 80% of its gold comes back.
 Between rounds, the minus on a troop card sends one home for a little gold.
 
 ## Heroes
@@ -44,7 +45,7 @@ Everything can be clicked. To place a tower, pick its card, then click anywhere 
 Click a tower to upgrade that one or sell it.
 
 - To place a hero, open the Heroes cards, pick one, and click beside the path. X uses the hero's power.
-- 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel.
+- 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel. Backspace: take the last troop out of the queue.
 - Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x).
 - C: change casino game. Space: spin or deal. O: odds.
 - Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
