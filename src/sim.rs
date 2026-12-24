@@ -53,8 +53,8 @@ const ENEMIES_MAX: usize = 26;
 /// Won or surviving troops that can wait inside the base.
 const BENCH_MAX: usize = 40;
 pub const BASE_HP: f32 = 700.0;
-/// Enough for a handful of troops. The first tower takes some saving.
-pub const START_GOLD: f32 = 125.0;
+/// Enough for a first tower and a few troops.
+pub const START_GOLD: f32 = 200.0;
 /// Gold for a kill compared with the enemy's price in the shop.
 const BOUNTY: f32 = 0.4 * rounds::INCOME;
 /// How much stronger and bigger a champion is.
@@ -1300,7 +1300,7 @@ impl Game {
     /// The same for the enemy's castle. Its weapons come one by one and hit a little harder every round.
     pub fn enemy_gun(&self, i: usize) -> Option<TowerStats> {
         let kind = GUNS[i].0;
-        let (dmg, every, range, splash) = [(4.5, 0.9, 205.0, 0.0), (13.0, 2.6, 240.0, 46.0), (11.0, 2.6, 80.0, 46.0)][i];
+        let (dmg, every, range, splash) = [(3.0, 0.9, 205.0, 0.0), (9.0, 2.6, 240.0, 46.0), (8.0, 2.6, 80.0, 46.0)][i];
         let there = self.round >= rounds::ARMED[i];
         there.then(|| TowerStats { dmg: dmg * rounds::siege(self.round), every, range, splash, ..tower_stats(kind, 0) })
     }

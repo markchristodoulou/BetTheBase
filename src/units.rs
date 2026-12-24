@@ -286,13 +286,13 @@ pub fn helps(kind: TowerKind) -> bool {
 
 pub fn tower_stats(kind: TowerKind, level: usize) -> TowerStats {
     let (name, cost, dmg, every, range, splash, slow, hits_air) = match kind {
-        TowerKind::Spear => (["Spear hut", "Javelin post", "Crossbow", "Gatling gun", "Turret", "Laser tower"][level], 180.0, 11.0, 0.6, 125.0, 0.0, 0.0, true),
-        TowerKind::Boulder => (["Boulder", "Catapult", "Cannon", "Howitzer", "Mortar", "Plasma gun"][level], 330.0, 28.0, 1.8, 145.0, 48.0, 0.0, false),
-        TowerKind::Tar => (["Tar pot", "Oil jars", "Hot oil", "Steam jet", "Napalm", "Freeze ray"][level], 240.0, 6.0, 1.1, 110.0, 44.0, 1.8, false),
-        TowerKind::Storm => (["Storm pole", "Bronze mast", "Storm rod", "Telegraph", "Tesla coil", "Ion spire"][level], 450.0, 20.0, 1.1, 130.0, 60.0, 0.0, true),
-        TowerKind::Forge => (["Whetstone", "Bronze forge", "Smithy", "Arsenal", "Radar post", "Power core"][level], 300.0, 0.0, 1.0, 115.0, 0.0, 0.0, false),
-        TowerKind::Drum => (["War drum", "War horn", "War banner", "Bugle post", "Radio mast", "Holo beacon"][level], 270.0, 0.0, 1.0, 125.0, 0.0, 0.0, false),
-        TowerKind::Mint => (["Shell trader", "Market stall", "Mint", "Bank", "Stock office", "Star bank"][level], 300.0, 0.0, 1.0, 110.0, 0.0, 0.0, false),
+        TowerKind::Spear => (["Spear hut", "Javelin post", "Crossbow", "Gatling gun", "Turret", "Laser tower"][level], 120.0, 14.0, 0.6, 125.0, 0.0, 0.0, true),
+        TowerKind::Boulder => (["Boulder", "Catapult", "Cannon", "Howitzer", "Mortar", "Plasma gun"][level], 220.0, 35.0, 1.8, 145.0, 48.0, 0.0, false),
+        TowerKind::Tar => (["Tar pot", "Oil jars", "Hot oil", "Steam jet", "Napalm", "Freeze ray"][level], 160.0, 7.5, 1.1, 110.0, 44.0, 1.8, false),
+        TowerKind::Storm => (["Storm pole", "Bronze mast", "Storm rod", "Telegraph", "Tesla coil", "Ion spire"][level], 300.0, 25.0, 1.1, 130.0, 60.0, 0.0, true),
+        TowerKind::Forge => (["Whetstone", "Bronze forge", "Smithy", "Arsenal", "Radar post", "Power core"][level], 200.0, 0.0, 1.0, 115.0, 0.0, 0.0, false),
+        TowerKind::Drum => (["War drum", "War horn", "War banner", "Bugle post", "Radio mast", "Holo beacon"][level], 180.0, 0.0, 1.0, 125.0, 0.0, 0.0, false),
+        TowerKind::Mint => (["Shell trader", "Market stall", "Mint", "Bank", "Stock office", "Star bank"][level], 200.0, 0.0, 1.0, 110.0, 0.0, 0.0, false),
     };
     let form = BETTER.powi(level as i32);
     TowerStats {

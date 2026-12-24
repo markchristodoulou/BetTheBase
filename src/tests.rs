@@ -162,7 +162,7 @@ fn wreckers_take_apart_towers_on_their_side_only() {
         run(&mut g, 60.0);
         assert_eq!(g.towers.is_empty(), falls, "{at:?}");
         if falls {
-            assert_eq!(g.gold, gold + 300.0 * SCRAP);
+            assert_eq!(g.gold, gold + 200.0 * SCRAP);
         }
     }
 }
@@ -528,7 +528,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
             g.buy_point();
         }
         let mine = g.towers.len();
-        let want = p.towers.min(if p.army { g.round as usize / 7 } else { 10 });
+        let want = p.towers.min(if p.army { g.round as usize / 5 } else { 10 });
         if mine < want && (!p.army || g.gold > 1.5 * g.tower_cost(TowerKind::Boulder)) {
             use TowerKind::*;
             let kinds = if p.helpers { [Mint, Spear, Forge, Boulder, Drum] } else { [Spear, Boulder, Tar, Spear, Storm] };
