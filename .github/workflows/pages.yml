@@ -1,6 +1,6 @@
 name: Build and publish
 
-# Every push is built and tested. Only main is published to GitHub Pages.
+# Every push is built and tested. Only the default branch is published to GitHub Pages.
 on:
   push:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           path: dist/web
 
   deploy:
-    if: github.ref_name == 'main'
+    if: github.ref_name == github.event.repository.default_branch
     needs: build
     runs-on: ubuntu-latest
     permissions:
