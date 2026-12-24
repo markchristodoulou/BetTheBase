@@ -1,7 +1,7 @@
 //! Heroes: figures from history and legend. One of them at a time stands on the map like a tower,
 //! gives a bonus just by being there, and after a few rounds learns a power that reaches the whole map.
 
-use crate::units::{tower_stats, TowerKind, TowerStats};
+use crate::units::{tower_stats, TowerKind, TowerStats, AGES};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Hero {
@@ -40,9 +40,12 @@ pub struct About {
     pub bonus: &'static str,
     pub power: &'static str,
     pub does: &'static str,
+    /// The price in the hero's own age. See `price` for later ones.
     pub cost: f32,
 }
 
+/// What heroes ask in each age, beside the Bronze Age. It rises faster than income does.
+const WEALTH: [f32; AGES] = [1.0, 1.0, 3.0, 8.0, 20.0, 50.0];
 /// The level that brings the power.
 pub const POWER_AT: u32 = 3;
 /// A hero gains a level every so many rounds.
@@ -65,15 +68,15 @@ impl Hero {
         let (name, who, bonus, power, does, cost) = match self {
             Hero::Otzi => ("Ötzi", "the Iceman of the Alps", "Towers hit 15% harder", "Ice Age", "freezes every enemy", 400.0),
             Hero::Ramesses => ("Ramesses II", "the great pharaoh", "30% more gold after rounds", "Sandstorm", "hurts and slows every enemy", 550.0),
-            Hero::Joan => ("Joan of Arc", "the Maid of Orléans", "Troops hit 20% harder", "Miracle", "heals all troops, who then hit 50% harder", 950.0),
-            Hero::Lincoln => ("Lincoln", "the 16th US president", "4 more army places", "Call to arms", "sends free volunteers", 1700.0),
-            Hero::Turing => ("Alan Turing", "the codebreaker", "Enemies walk 10% slower", "Code cracked", "turns every enemy around", 2800.0),
-            Hero::Armstrong => ("Armstrong", "the first on the Moon", "Towers fire 20% faster", "Giant leap", "a rocket hits every enemy", 4500.0),
+            Hero::Joan => ("Joan of Arc", "the Maid of Orléans", "Troops hit 20% harder", "Miracle", "heals all troops, who then hit 50% harder", 1400.0),
+            Hero::Lincoln => ("Lincoln", "the 16th US president", "4 more army places", "Call to arms", "sends free volunteers", 3800.0),
+            Hero::Turing => ("Alan Turing", "the codebreaker", "Enemies walk 10% slower", "Code cracked", "turns every enemy around", 9500.0),
+            Hero::Armstrong => ("Armstrong", "the first on the Moon", "Towers fire 20% faster", "Giant leap", "a rocket hits every enemy", 25000.0),
             Hero::Gilgamesh => ("Gilgamesh", "the king of Uruk", "Troops have 20% more health", "Walls of Uruk", "keeps your base from harm", 450.0),
             Hero::Leonidas => ("Leonidas", "the king of Sparta", "Fighters hit 30% harder", "Last stand", "keeps every troop on its feet", 500.0),
-            Hero::Leonardo => ("Da Vinci", "the Renaissance master", "Towers and upgrades cost 15% less", "War machines", "makes towers fire much faster", 1000.0),
-            Hero::Napoleon => ("Napoleon", "the emperor of the French", "Shooters hit 25% harder", "Grand battery", "rains cannonballs on the enemy", 1800.0),
-            Hero::Roosevelt => ("Teddy Roosevelt", "the Rough Rider", "Troops walk 25% faster", "Charge!", "makes troops run and strike twice as fast", 3000.0),
+            Hero::Leonardo => ("Da Vinci", "the Renaissance master", "Towers and upgrades cost 15% less", "War machines", "makes towers fire much faster", 1500.0),
+            Hero::Napoleon => ("Napoleon", "the emperor of the French", "Shooters hit 25% harder", "Grand battery", "rains cannonballs on the enemy", 4000.0),
+            Hero::Roosevelt => ("Teddy Roosevelt", "the Rough Rider", "Troops walk 25% faster", "Charge!", "makes troops run and strike twice as fast", 10000.0),
         };
         About { name, who, bonus, power, does, cost }
     }
@@ -86,6 +89,14 @@ impl Hero {
             Hero::Turing | Hero::Roosevelt => 4,
             Hero::Armstrong => 5,
         }
+    }
+    /// The price once you have reached `age`. Those from earlier ages get dearer too, but stay the cheaper choice.
+    pub fn price(self, age: usize) -> f32 {
+        let rise = WEALTH[age] / WEALTH[self.age().min(age)];
+        let raw = self.about().cost * rise.powf(0.7);
+        // Round prices, as exact as the buttons show them
+        let step = if raw < 1000.0 { 50.0 } else if raw < 10_000.0 { 100.0 } else { 1000.0 };
+        (raw / step).round() * step
     }
     /// How long the power lasts, in battle seconds.
     pub fn lasts(self, level: u32) -> f32 {

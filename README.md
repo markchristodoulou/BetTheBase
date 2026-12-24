@@ -31,7 +31,7 @@ There are nine troops, three of each type. Four are there from the start, and th
 
 - Fighters: clubber (all-round), scout (cheap and very fast), shield bearer (stops arrows).
 - Shooters: slinger (long reach), herbalist (heals), fire thrower (hits groups).
-- Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), dinosaur (breaks bases, 2 places; siege machines in later ages).
+- Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), dinosaur, later a Trojan horse, siege tower, war train, wrecking ball and star drill (breaks bases, 2 places).
 
 Every troop has its own six forms, one for each age, and a skill in the tech tree.
 Troops train one after another in the queue above the cards, also between rounds. Click one in the queue to cancel it: 80% of its gold comes back.
@@ -48,6 +48,7 @@ Figures from history and legend, from the Bronze Age on:
 - Space Age: Armstrong
 
 One hero at a time stands beside the path, shoots, and gives a bonus to your side. Moving the hero is free.
+Every age raises what heroes cost, faster than your income grows. Heroes from earlier ages stay cheaper than the newest.
 A hero gains a level every five rounds. From level 3 the hero has a power that covers the whole map: ready 6 seconds into each round, and again after 40.
 Point at a hero's card, or at the power button on the map, to see exactly what it does.
 

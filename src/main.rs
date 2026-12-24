@@ -1920,7 +1920,7 @@ impl App {
             if here {
                 self.text("Here", end, y + 49.0, 16.0, rgb(0x1c6b52), 1.0);
             } else if known {
-                let w = self.text(&num(a.cost), end, y + 50.0, 20.0, INK, 1.0);
+                let w = self.text(&tag(g.hero_cost(h)), end, y + 50.0, 20.0, INK, 1.0);
                 coin(end - w - 11.0, y + 43.0, 7.5);
             } else {
                 let [a, b] = [["", ""], ["Bronze", "Age"], ["Middle", "Ages"], ["Civil", "War"], ["Modern", "age"], ["Space", "Age"]][h.age()];
@@ -2491,9 +2491,9 @@ fn short(n: f32) -> String {
 fn shine(hero: Hero) -> Color {
     rgb([0xa9dcff, 0xe0b050, 0xffe28a, 0xffe9c0, 0x54d07a, 0xff9a3c, 0xd9a25c, 0xe0605a, 0xd8b0e8, 0x9fb4e8, 0xe6cf8a][hero as usize])
 }
-/// Dinosaurs are long, so they are drawn smaller where they have to fit on a card.
+/// Wall breakers are long, so they are drawn smaller where they have to fit on a card.
 fn slim(kind: Kind, age: usize) -> f32 {
-    if kind == Kind::Ram && age < 2 { 0.76 } else { 1.0 }
+    if kind == Kind::Ram { [0.76, 0.85, 0.82, 0.85, 0.85, 0.85][age] } else { 1.0 }
 }
 /// How tall a unit is drawn, for its health bar.
 fn tall(kind: Kind) -> f32 {
@@ -2524,6 +2524,11 @@ fn rank(card: cards::Card) -> String {
 /// Whole gold as it is, anything else with one decimal.
 fn num(gold: f32) -> String {
     if (gold - gold.round()).abs() < 0.05 { short(gold.round()) } else { format!("{gold:.1}") }
+}
+
+/// A price on a small card: thousands as 25k.
+fn tag(gold: f32) -> String {
+    if gold >= 10_000.0 && gold % 1000.0 == 0.0 { format!("{}k", gold / 1000.0) } else { num(gold) }
 }
 
 /// More than one of a troop.

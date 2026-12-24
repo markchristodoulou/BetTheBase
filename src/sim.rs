@@ -774,7 +774,7 @@ impl Game {
     }
     /// Free for the hero who is already here and only moves.
     pub fn hero_cost(&self, hero: Hero) -> f32 {
-        if self.led_by(hero) { 0.0 } else { hero.about().cost }
+        if self.led_by(hero) { 0.0 } else { hero.price(self.age()) }
     }
     pub fn can_hero(&self, hero: Hero) -> bool {
         self.phase != Phase::Over && self.hero_known(hero) && self.gold >= self.hero_cost(hero)
@@ -786,7 +786,7 @@ impl Game {
         }
         let old = self.hero.take();
         let same = old.as_ref().is_some_and(|p| p.hero == hero);
-        let spent = if same { old.as_ref().map_or(0.0, |p| p.spent) } else { hero.about().cost };
+        let spent = if same { old.as_ref().map_or(0.0, |p| p.spent) } else { hero.price(self.age()) };
         if !same {
             self.gold += old.map_or(0.0, |p| (p.spent * 0.6).round()) - spent;
             self.rest = self.rest.max(hero::WARM_UP);

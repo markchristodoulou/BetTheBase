@@ -332,7 +332,7 @@ fn heroes_learn_a_power_for_the_whole_map() {
     for hero in HEROES {
         let mut g = Game::new(6);
         g.techs.0[Tech::FighterUp as usize] = 5;
-        g.gold = 9999.0;
+        g.gold = 1e6;
         assert!(g.place_hero(hero, (345.0, 230.0)) && g.led_by(hero));
         assert!(!g.build(TowerKind::Spear, (350.0, 230.0)), "somebody stands there");
         let gold = g.gold;
@@ -373,6 +373,15 @@ fn heroes_learn_a_power_for_the_whole_map() {
         }
         let back = Game::load(&g.save(), 1).unwrap();
         assert!(back.led_by(hero) && back.hero_level == hero::POWER_AT);
+    }
+    // Every age asks for more rounds of income than the one before, and heroes from earlier ages get dearer with it.
+    let rounds: Vec<f32> = [(Hero::Leonidas, 8), (Hero::Joan, 22), (Hero::Lincoln, 42), (Hero::Turing, 68), (Hero::Armstrong, 97)]
+        .map(|(h, r)| h.price(h.age()) / rounds::purse(r))
+        .into();
+    assert!(rounds.windows(2).all(|w| w[1] > w[0] * 1.2), "{rounds:?}");
+    for h in HEROES {
+        assert!((h.age() + 1..AGES).all(|a| h.price(a) > h.price(a - 1)));
+        assert!((h.age()..AGES).all(|a| HEROES.iter().filter(|o| o.age() == a && o.age() > h.age()).all(|o| h.price(a) < o.price(a))));
     }
     // Later heroes wait for their age, and swapping gives back part of the price.
     let mut g = Game::new(6);
@@ -499,6 +508,8 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
             let r = g.rand();
             if r < 0.4 { g.start_spin() } else if r < 0.7 { g.start_hand(Rules::Blackjack) } else { g.start_hand(Rules::Roulette(Spot::Red)) };
         }
+        // Puts gold aside for a hero while the army is big enough
+        let saving = p.hero && g.round > 5 && g.age() > 0 && g.hero.is_none() && g.army() * 2 > g.army_max();
         // The tower upgrade that does most for its price
         let good = |(i, t): &(usize, Track)| {
             let gain = match t {
@@ -510,7 +521,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
         };
         let all = (0..g.towers.len()).flat_map(|i| TRACKS.map(|t| (i, t))).filter(|(i, t)| g.upgrade_cost(*i, *t).is_some());
         let best = all.max_by(|a, b| good(a).total_cmp(&good(b)));
-        if let Some((i, t)) = best.filter(|(i, t)| !p.army || g.gold > 2.5 * g.upgrade_cost(*i, *t).unwrap() && g.towers.len() > g.round as usize / 9 && ticks % 90 == 0) {
+        if let Some((i, t)) = best.filter(|_| !saving).filter(|(i, t)| !p.army || g.gold > 2.5 * g.upgrade_cost(*i, *t).unwrap() && g.towers.len() > g.round as usize / 9 && ticks % 90 == 0) {
             g.upgrade(i, t);
         }
         while aged < g.age() {
@@ -524,12 +535,12 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
                 rich[i] = ((g.gold / g.price(Kind::Melee)).round(), (ticks as f32 / 360.0).round() / 10.0);
             }
         }
-        if p.tech && g.gold > g.point_price() * 2.0 {
+        if p.tech && !saving && g.gold > g.point_price() * 2.0 {
             g.buy_point();
         }
         let mine = g.towers.len();
         let want = p.towers.min(if p.army { g.round as usize / 5 } else { 10 });
-        if mine < want && (!p.army || g.gold > 1.5 * g.tower_cost(TowerKind::Boulder)) {
+        if mine < want && !saving && (!p.army || g.gold > 1.5 * g.tower_cost(TowerKind::Boulder)) {
             use TowerKind::*;
             let kinds = if p.helpers { [Mint, Spear, Forge, Boulder, Drum] } else { [Spear, Boulder, Tar, Spear, Storm] };
             let k = kinds[mine % 5];
@@ -549,7 +560,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
                 g.use_power();
             }
         }
-        if p.army && (g.army() + 3 < g.army_max() || mine >= want) {
+        if p.army && !saving && (g.army() + 3 < g.army_max() || mine >= want) {
             let r = g.rand();
             let any = if r < 0.4 { Kind::Melee } else if r < 0.75 { Kind::Ranged } else { Kind::Heavy };
             let kind = match p.mix {

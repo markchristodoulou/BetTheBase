@@ -196,7 +196,7 @@ impl App {
 
         let left = f.l + 14.0;
         coin(left + 15.0, top + 20.0, 14.0);
-        self.text(&num(self.game.gold.floor()), left + 36.0, top + 31.0, 32.0, rgb(0xffd666), 0.0);
+        self.text(&num(self.game.gold.floor()), left + 36.0, top + 31.0, if self.game.gold < 10_000.0 { 32.0 } else { 25.0 }, rgb(0xffd666), 0.0);
         self.text("Army", left + 3.0, top + 66.0, 20.0, fade(CREAM, 0.75), 0.0);
         self.text(&format!("{} of {}", self.game.army(), self.game.army_max()), left + 3.0, top + 90.0, 23.0, CREAM, 0.0);
 
@@ -253,7 +253,7 @@ impl App {
     fn cost(&self, price: f32, r: Rect, y: f32, on: bool) {
         let mid = r.x + r.w / 2.0;
         let size = if price >= 1000.0 { 21.0 } else { 25.0 };
-        let w = self.text(&num(price), mid + 9.0, y + r.h - 11.0, size, if on { INK } else { rgb(0x7d5a50) }, 0.5);
+        let w = self.text(&tag(price), mid + 9.0, y + r.h - 11.0, size, if on { INK } else { rgb(0x7d5a50) }, 0.5);
         coin(mid - w / 2.0 - 4.0, y + r.h - 19.0, 8.5);
     }
 
@@ -347,7 +347,7 @@ impl App {
         if here {
             self.text("Here", mid, y + r.h - 11.0, 21.0, rgb(0x1c6b52), 0.5);
         } else if known {
-            self.cost(a.cost, r, y, on);
+            self.cost(g.hero_cost(h), r, y, on);
         } else {
             self.text(["", "Bronze", "Middle", "Civil War", "Modern", "Space"][h.age()], mid, y + r.h - 11.0, 17.0, INK, 0.5);
         }

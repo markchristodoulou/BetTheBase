@@ -427,8 +427,8 @@ impl Fig {
         }
         self.cap((8.0, 47.0), hand, 5.4, SKIN);
     }
-    /// A three-horned dinosaur that charges at walls, bare or in bronze armour.
-    fn dinosaur(&mut self, armour: bool, cloth: Color, walk: f32, swing: f32) {
+    /// A three-horned dinosaur that charges at walls.
+    fn dinosaur(&mut self, cloth: Color, walk: f32, swing: f32) {
         let p = Fig::thrust(swing) * 12.0;
         let (skin, belly) = (rgb(0x7fa650), rgb(0xb9cf86));
         let dark = mix(skin, INK, 0.22);
@@ -445,21 +445,15 @@ impl Fig {
             self.cap((x, 20.0), (x + d, 5.5), 5.5, skin);
             self.cap((x + d + 2.0, 2.5), (x + d + 5.0, 2.5), 1.6, BONE);
         }
-        // Saddle cloth, with plates over it later on
+        // Saddle cloth and spots
         self.poly(&[(-17.0, 43.0), (3.0, 43.0), (5.0, 25.0), (-19.0, 25.0)], cloth);
         self.cap((-18.0, 26.0), (4.0, 26.0), 1.5, GOLD);
-        if armour {
-            for x in [-22.0, -11.0, 0.0] {
-                self.poly(&[(x - 5.0, 41.0), (x + 6.0, 41.0), (x + 1.0, 52.0)], BRONZE);
-            }
-        } else {
-            for (x, y) in [(-26.0, 33.0), (-24.0, 25.0), (-29.0, 27.0)] {
-                self.dot(x, y, 2.0, dark);
-            }
+        for (x, y) in [(-26.0, 33.0), (-24.0, 25.0), (-29.0, 27.0)] {
+            self.dot(x, y, 2.0, dark);
         }
         // Frill with a row of points, then the head lowered for the charge
         let (x, y) = (22.0 + p, 34.0 - p * 0.35);
-        let frill = if armour { BRONZE } else { rgb(0xd9793a) };
+        let frill = rgb(0xd9793a);
         for (dx, dy) in [(-14.0, 6.0), (-12.0, 16.0), (-4.0, 22.0), (5.0, 22.0)] {
             self.dot(x + dx, y + dy, 3.2, BONE);
         }
@@ -469,44 +463,67 @@ impl Fig {
         self.poly(&[(x + 18.0, y - 1.0), (x + 29.0, y - 9.0), (x + 25.0, y - 17.0), (x + 15.0, y - 14.0)], BONE);
         self.cap((x + 9.0, y - 12.0), (x + 18.0, y - 12.0), 0.8, INK);
         self.eye(x + 10.0, y + 1.0);
-        let horn = if armour { BRONZE } else { BONE };
-        self.poly(&[(x + 3.0, y + 9.0), (x + 9.0, y + 6.0), (x + 29.0, y + 21.0)], horn);
-        self.poly(&[(x + 10.0, y + 7.0), (x + 15.0, y + 3.0), (x + 34.0, y + 15.0)], horn);
-        self.poly(&[(x + 18.0, y + 1.0), (x + 24.0, y - 4.0), (x + 29.0, y + 6.0)], horn);
+        self.poly(&[(x + 3.0, y + 9.0), (x + 9.0, y + 6.0), (x + 29.0, y + 21.0)], BONE);
+        self.poly(&[(x + 10.0, y + 7.0), (x + 15.0, y + 3.0), (x + 34.0, y + 15.0)], BONE);
+        self.poly(&[(x + 18.0, y + 1.0), (x + 24.0, y - 4.0), (x + 29.0, y + 6.0)], BONE);
     }
-    /// A dinosaur, then a ram under a roof, then a bulldozer.
+    /// Turning wheels with a bolt in the middle.
+    fn wheels(&mut self, at: &[f32], r: f32, walk: f32, rim: Color) {
+        for x in at {
+            self.dot(*x, r, r, rim);
+            let (c, s) = ((walk * 0.12).cos() * r * 0.7, (walk * 0.12).sin() * r * 0.7);
+            self.cap((x - c, r - s), (x + c, r + s), 1.2, INK);
+            self.dot(*x, r, r * 0.3, STEEL);
+        }
+    }
+    /// A dinosaur, then a siege tower, then a wrecking ball.
     fn ram(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
-        let p = Fig::thrust(swing) * 14.0;
+        let hit = Fig::thrust(swing);
         if age == 0 {
-            self.dinosaur(false, cloth, walk, swing);
+            self.dinosaur(cloth, walk, swing);
         } else if age == 1 {
-            self.cap((-30.0 + p, 22.0), (36.0 + p, 22.0), 5.5, WOOD);
-            self.cap((36.0 + p, 22.0), (42.0 + p, 22.0), 7.5, STEEL);
-            for x in [-22.0, 22.0] {
-                self.cap((x, 12.0), (x, 40.0), 2.6, mix(WOOD, INK, 0.2));
+            // A tower on wheels, with a bridge that slams down on the wall
+            let dark = mix(WOOD, INK, 0.25);
+            self.poly(&[(-26.0, 8.0), (24.0, 8.0), (18.0, 62.0), (-20.0, 62.0)], WOOD);
+            for y in [20.0, 33.0, 46.0] {
+                self.cap((-23.0 + y * 0.09, y), (21.0 - y * 0.09, y), 1.2, dark);
             }
-            self.poly(&[(-36.0, 36.0), (36.0, 36.0), (22.0, 58.0), (-22.0, 58.0)], mix(WOOD, INK, 0.12));
-            self.poly(&[(-9.0, 36.0), (9.0, 36.0), (6.0, 58.0), (-6.0, 58.0)], cloth);
-            for x in [-20.0, 20.0] {
-                self.dot(x, 9.0, 9.0, WOOD);
-                let a = walk * 0.12;
-                self.cap((x - 6.0 * a.cos(), 9.0 - 6.0 * a.sin()), (x + 6.0 * a.cos(), 9.0 + 6.0 * a.sin()), 1.2, INK);
-                self.dot(x, 9.0, 2.6, STEEL);
+            self.poly(&[(-14.0, 48.0), (7.0, 48.0), (7.0, 26.0), (-3.5, 18.0), (-14.0, 26.0)], cloth);
+            self.dot(-3.5, 35.0, 4.0, GOLD);
+            for x in [-19.0, -7.0, 5.0, 16.0] {
+                self.poly(&[(x - 4.0, 60.0), (x + 4.0, 60.0), (x + 4.0, 69.0), (x - 4.0, 69.0)], dark);
             }
+            let a = 1.45 - 1.35 * hit;
+            let tip = (20.0 + 30.0 * a.cos(), 34.0 + 30.0 * a.sin());
+            self.cap((19.0, 60.0), tip, 0.9, STEEL);
+            self.cap((20.0, 34.0), tip, 3.6, mix(WOOD, WHITE, 0.2));
+            self.cap(tip, (tip.0 + 5.0 * a.cos() + 3.0, tip.1 + 5.0 * a.sin() - 3.0), 2.4, STEEL);
+            self.wheels(&[-19.0, 0.0, 18.0], 8.0, walk, dark);
         } else {
-            self.cap((-22.0, 9.0), (16.0, 9.0), 9.0, rgb(0x4a4650));
+            // A crane on tracks that swings a ball
+            let iron = rgb(0x5d5864);
+            self.cap((-26.0, 8.0), (10.0, 8.0), 8.0, rgb(0x4a4650));
             for i in 0..3 {
-                let x = -20.0 + i as f32 * 17.0;
-                self.dot(x, 9.0, 5.0, STEEL);
+                let x = -25.0 + i as f32 * 17.0;
+                self.dot(x, 8.0, 4.5, STEEL);
                 let a = walk * 0.12;
-                self.dot(x + 2.5 * a.cos(), 9.0 + 2.5 * a.sin(), 1.3, INK);
+                self.dot(x + 2.3 * a.cos(), 8.0 + 2.3 * a.sin(), 1.3, INK);
             }
-            self.poly(&[(-28.0, 18.0), (22.0, 18.0), (20.0, 34.0), (-28.0, 34.0)], GOLD);
-            self.poly(&[(-24.0, 34.0), (0.0, 34.0), (-3.0, 56.0), (-22.0, 56.0)], cloth);
-            self.poly(&[(-16.0, 38.0), (-4.0, 38.0), (-6.0, 51.0), (-16.0, 51.0)], rgb(0xa9d3e2));
-            self.cap((12.0, 36.0), (12.0, 48.0), 2.0, rgb(0x5d5864));
-            self.cap((8.0, 14.0), (32.0 + p, 14.0), 2.6, rgb(0x5d5864));
-            self.poly(&[(31.0 + p, 2.0), (42.0 + p, 0.0), (37.0 + p, 16.0), (40.0 + p, 34.0), (32.0 + p, 32.0)], STEEL);
+            let top = (24.0, 68.0);
+            self.cap((-2.0, 26.0), top, 3.2, iron);
+            self.cap((-20.0, 42.0), top, 0.9, iron);
+            self.poly(&[(-34.0, 17.0), (8.0, 17.0), (8.0, 32.0), (-34.0, 32.0)], GOLD);
+            for x in [-30.0, -22.0] {
+                self.poly(&[(x, 18.0), (x + 4.0, 18.0), (x + 8.0, 31.0), (x + 4.0, 31.0)], INK);
+            }
+            self.poly(&[(-14.0, 32.0), (8.0, 32.0), (4.0, 50.0), (-14.0, 50.0)], cloth);
+            self.poly(&[(-7.0, 35.0), (5.0, 35.0), (2.5, 46.0), (-7.0, 46.0)], rgb(0xa9d3e2));
+            // The ball sways on the way, and swings far out when it hits
+            let a = (walk * 0.08).sin() * 0.12 + if swing > 0.0 { 1.25 * hit - 0.3 * (swing * 6.0).sin() } else { 0.0 };
+            let ball = (top.0 + 40.0 * a.sin(), top.1 - 40.0 * a.cos());
+            self.cap(top, ball, 1.1, iron);
+            self.dot(ball.0, ball.1, 11.0, mix(iron, INK, 0.25));
+            self.dot(ball.0 - 3.5, ball.1 + 4.0, 2.6, STEEL);
         }
     }
 
@@ -1423,45 +1440,82 @@ impl Fig {
         }
         self.cap((8.0, 47.0), hand, 5.2, skin);
     }
-    /// A dinosaur in bronze, a steam ram and a gravity ram.
+    /// A Trojan horse, a war train and a star drill.
     fn later_ram(&mut self, a: usize, cloth: Color, walk: f32, swing: f32) {
-        let p = Fig::thrust(swing) * 14.0;
+        let hit = Fig::thrust(swing);
+        let p = hit * 12.0;
         match a {
-            0 => self.dinosaur(true, cloth, walk, swing),
+            0 => {
+                // A wooden horse on wheels, with somebody looking out of its side
+                let (wood, dark, pale) = (rgb(0xb87a45), rgb(0x7d4d2c), rgb(0xd39a60));
+                self.cap((-26.0 + p, 41.0), (-35.0 + p, 24.0), 4.0, dark);
+                for x in [-19.0, 14.0] {
+                    self.poly(&[(x - 5.0 + p, 14.0), (x + 5.0 + p, 14.0), (x + 6.0 + p, 32.0), (x - 6.0 + p, 32.0)], dark);
+                }
+                self.poly(&[(6.0 + p, 34.0), (26.0 + p, 30.0), (34.0 + p, 58.0), (21.0 + p, 63.0)], wood);
+                self.poly(&[(-28.0 + p, 27.0), (20.0 + p, 27.0), (24.0 + p, 47.0), (-25.0 + p, 48.0)], wood);
+                for y in [33.0, 41.0] {
+                    self.cap((-25.0 + p, y), (21.0 + p, y), 0.9, dark);
+                }
+                // Head, ears and a cropped mane
+                self.poly(&[(23.0 + p, 65.0), (32.0 + p, 65.0), (48.0 + p, 52.0), (45.0 + p, 44.0), (27.0 + p, 52.0)], pale);
+                self.poly(&[(23.0 + p, 64.0), (30.0 + p, 64.0), (25.0 + p, 73.0)], wood);
+                for (x, y) in [(20.0, 63.0), (15.0, 56.0), (10.0, 49.0)] {
+                    self.dot(x + p, y, 4.2, cloth);
+                }
+                self.eye(33.0 + p, 59.0);
+                self.cap((41.0 + p, 48.0), (45.0 + p, 49.5), 0.9, INK);
+                // The hatch
+                self.poly(&[(-17.0 + p, 30.0), (-1.0 + p, 30.0), (-1.0 + p, 46.0), (-17.0 + p, 46.0)], INK);
+                self.dot(-8.5 + p, 36.0, 5.0, SKIN);
+                self.poly(&[(-14.0 + p, 37.0), (-3.0 + p, 37.0), (-5.0 + p, 43.0), (-12.0 + p, 43.0)], BRONZE);
+                self.cap((-6.0 + p, 35.0), (-6.0 + p, 36.0), 0.9, INK);
+                self.cap((-32.0 + p, 14.0), (28.0 + p, 14.0), 3.2, pale);
+                self.wheels(&[-23.0 + p, 19.0 + p], 8.5, walk, dark);
+            }
             1 => {
-                self.cap((-22.0, 24.0), (20.0, 24.0), 12.0, DARK);
-                self.cap((18.0, 24.0), (21.0, 24.0), 12.5, GUNMETAL);
+                self.cap((-22.0 + p, 24.0), (20.0 + p, 24.0), 12.0, DARK);
+                self.cap((18.0 + p, 24.0), (21.0 + p, 24.0), 12.5, GUNMETAL);
+                self.dot(23.0 + p, 26.0, 4.2, rgb(0xffe28a));
                 for x in [-6.0, 8.0] {
-                    self.cap((x, 13.0), (x, 35.0), 1.4, GOLD);
+                    self.cap((x + p, 13.0), (x + p, 35.0), 1.4, GOLD);
                 }
-                self.cap((12.0, 36.0), (12.0, 50.0), 4.0, GUNMETAL);
-                self.cap((8.0, 52.0), (16.0, 52.0), 3.2, GUNMETAL);
-                let puff = (walk * 0.05).fract();
-                self.dot(8.0 - puff * 12.0, 60.0 + puff * 10.0, 4.0 + puff * 3.0, rgb(0xd8d2c4));
-                self.poly(&[(-36.0, 14.0), (-14.0, 14.0), (-14.0, 48.0), (-36.0, 48.0)], cloth);
-                self.poly(&[(-31.0, 30.0), (-19.0, 30.0), (-19.0, 42.0), (-31.0, 42.0)], CREAM);
-                self.cap((-39.0, 50.0), (-11.0, 50.0), 2.8, INK);
-                self.poly(&[(30.0 + p, 3.0), (46.0 + p, 3.0), (34.0 + p, 24.0), (30.0 + p, 24.0)], RED);
-                for x in [-26.0, -5.0, 14.0] {
-                    self.dot(x, 8.0, 8.0, RED);
-                    let t = walk * 0.12;
-                    self.cap((x - 5.0 * t.cos(), 8.0 - 5.0 * t.sin()), (x + 5.0 * t.cos(), 8.0 + 5.0 * t.sin()), 1.2, INK);
+                self.cap((12.0 + p, 36.0), (12.0 + p, 50.0), 4.0, GUNMETAL);
+                self.cap((8.0 + p, 52.0), (16.0 + p, 52.0), 3.2, GUNMETAL);
+                for n in 0..2 {
+                    let puff = (walk * 0.05 + n as f32 * 0.5).fract();
+                    self.dot(9.0 + p - puff * 16.0, 58.0 + puff * 9.0, 2.5 + puff * 3.5, rgb(0xd8d2c4));
                 }
+                self.poly(&[(-36.0 + p, 14.0), (-14.0 + p, 14.0), (-14.0 + p, 48.0), (-36.0 + p, 48.0)], cloth);
+                self.poly(&[(-31.0 + p, 30.0), (-19.0 + p, 30.0), (-19.0 + p, 42.0), (-31.0 + p, 42.0)], CREAM);
+                self.cap((-39.0 + p, 50.0), (-11.0 + p, 50.0), 2.8, INK);
+                self.poly(&[(30.0 + p, 3.0), (47.0 + p, 3.0), (34.0 + p, 24.0), (30.0 + p, 24.0)], RED);
+                for x in [36.0, 41.0] {
+                    self.cap((x + p, 5.0), (x - 4.0 + p, 14.0), 1.0, CREAM);
+                }
+                self.wheels(&[-26.0 + p, -6.0 + p, 13.0 + p], 8.0, walk, RED);
             }
             _ => {
+                // A hovering drill that spins faster in the wall
                 let light = glow(cloth);
                 let y = 5.0 + (walk * 0.08).sin() * 2.0;
-                self.cap((-24.0, y), (14.0, y), 3.2, light);
-                self.poly(&[(-36.0, y + 8.0), (22.0, y + 5.0), (28.0, y + 18.0), (16.0, y + 34.0), (-26.0, y + 36.0)], SUIT);
-                self.cap((-28.0, y + 16.0), (20.0, y + 14.0), 2.4, cloth);
-                self.cap((-10.0, y + 36.0), (2.0, y + 36.0), 8.0, DARK);
-                self.cap((-8.0, y + 40.0), (0.0, y + 40.0), 1.4, light);
-                // A ring that pushes walls over
-                let x = 36.0 + p;
-                self.cap((x - 1.0, y + 2.0), (x - 1.0, y + 38.0), 4.2, GUNMETAL);
-                self.cap((x + 5.0, y + 8.0), (x + 5.0, y + 32.0), 2.6, light);
+                self.cap((-26.0, y), (2.0, y), 3.2, light);
+                self.poly(&[(-38.0, y + 14.0), (-30.0, y + 6.0), (8.0, y + 6.0), (12.0, y + 38.0), (-24.0, y + 40.0), (-36.0, y + 30.0)], SUIT);
+                self.cap((-30.0, y + 13.0), (6.0, y + 13.0), 2.4, cloth);
+                self.cap((-16.0, y + 37.0), (-6.0, y + 37.0), 9.0, rgb(0x8fc6de));
+                self.dot(-10.0, y + 36.0, 5.0, SKIN);
+                self.eye(-7.0, y + 36.5);
+                self.cap((12.0 + p * 0.5, y + 7.0), (12.0 + p * 0.5, y + 37.0), 4.0, GUNMETAL);
+                let (base, tip, mid) = (15.0 + p * 0.5, 48.0 + p, y + 22.0);
+                self.poly(&[(base, mid - 17.0), (tip, mid), (base, mid + 17.0)], STEEL);
+                let turn = (walk * 0.03 + swing * 3.0).fract();
+                for i in 0..4 {
+                    let d = (i as f32 + turn) / 4.0;
+                    let (x, h) = (base + (tip - base) * d, 15.5 * (1.0 - d));
+                    self.cap((x, mid - h), (x + (tip - base) * 0.12 * (1.0 - d), mid + h * 0.8), 1.7, light);
+                }
                 if swing > 0.2 {
-                    self.cap((x + 13.0, y + 10.0), (x + 13.0, y + 30.0), 1.6, light);
+                    self.dot(tip + 3.0, mid, 3.0, WHITE);
                 }
             }
         }

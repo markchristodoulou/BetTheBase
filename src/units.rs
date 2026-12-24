@@ -191,7 +191,7 @@ pub fn name(kind: Kind, age: usize) -> &'static str {
         Kind::Healer => ["Herbalist", "Priest", "Monk", "Field nurse", "Medic", "Nano medic"][age],
         Kind::Bomber => ["Fire thrower", "Oil thrower", "Bombardier", "Grenadier", "Rocketeer", "Plasma gunner"][age],
         Kind::Strong => ["Strongman", "Gladiator", "Berserker", "Sergeant", "Mech", "Titan"][age],
-        Kind::Ram => ["Dinosaur", "Bronze dino", "Siege ram", "Steam ram", "Bulldozer", "Gravity ram"][age],
+        Kind::Ram => ["Dinosaur", "Trojan horse", "Siege tower", "War train", "Wrecking ball", "Star drill"][age],
         Kind::Runner => "Raider",
         Kind::Brute => "Shield brute",
         Kind::Shaman => "Shaman",
