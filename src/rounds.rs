@@ -6,23 +6,29 @@ use crate::units::{base_cost, class, Class, Kind, CLASSES, ENEMIES};
 pub fn power(r: u32) -> f32 {
     GROWTH.powi(r as i32 - 1)
 }
-const GROWTH: f32 = 1.175;
+const GROWTH: f32 = 1.038;
 /// Gold for a kill compared with round 1.
 pub fn wealth(r: u32) -> f32 {
-    1.09f32.powi(r as i32 - 1)
+    1.016f32.powi(r as i32 - 1)
 }
+/// Rounds used to be this many times as long, with as much more in each. Old saves are read with it.
+pub const SPLIT: f32 = 5.4;
 /// Enemies walk faster every round, up to double speed.
 pub fn haste(r: u32) -> f32 {
-    (1.0 + 0.02 * (r - 1) as f32).min(2.0)
+    (1.0 + 0.004 * (r - 1) as f32).min(2.0)
+}
+/// Part of its full strength that a Warlord has in round `r`. The first ones are still young.
+pub fn boss(r: u32) -> f32 {
+    (0.3 + r as f32 / 120.0).min(1.0)
 }
 /// Which age round `r`'s enemies dress in.
 pub fn look(r: u32) -> usize {
     match r {
-        0..=4 => 0,
-        5..=9 => 1,
-        10..=14 => 2,
-        15..=20 => 3,
-        21..=27 => 4,
+        0..=14 => 0,
+        15..=31 => 1,
+        32..=49 => 2,
+        50..=69 => 3,
+        70..=89 => 4,
         _ => 5,
     }
 }
@@ -30,24 +36,24 @@ pub fn look(r: u32) -> usize {
 pub fn unlocks(kind: Kind) -> u32 {
     match kind {
         Kind::Melee => 1,
-        Kind::Ranged => 2,
-        Kind::Runner => 3,
-        Kind::Heavy => 5,
-        Kind::Brute => 7,
-        Kind::Balloon => 9,
+        Kind::Ranged => 3,
+        Kind::Runner => 6,
+        Kind::Heavy => 13,
+        Kind::Brute => 18,
+        Kind::Balloon => 26,
         Kind::Boss => 10,
-        Kind::Shaman => 12,
+        Kind::Shaman => 34,
         _ => u32::MAX,
     }
 }
 /// The round each troop of the player's can be trained from.
 pub fn joins(kind: Kind) -> u32 {
     match kind {
-        Kind::Guard => 2,
-        Kind::Healer => 3,
-        Kind::Bomber => 4,
-        Kind::Strong => 5,
-        Kind::Ram => 6,
+        Kind::Guard => 3,
+        Kind::Healer => 5,
+        Kind::Bomber => 8,
+        Kind::Strong => 11,
+        Kind::Ram => 14,
         _ => 1,
     }
 }
@@ -57,20 +63,20 @@ pub fn class_of(kind: Kind, r: u32) -> Option<Class> {
 }
 /// Health of the enemy base in round `r`.
 pub fn gate(r: u32) -> f32 {
-    450.0 * power(r) * (1.0 + 0.04 * (r - 1) as f32)
+    450.0 * power(r) * (1.0 + 0.008 * (r - 1) as f32)
 }
 
 /// The enemies of round `r` in marching order.
 pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
     let mut out = vec![];
-    let mut budget = 80.0 + 40.0 * r as f32;
+    let mut budget = 45.0 + 4.6 * r as f32;
     if r % 10 == 0 {
-        out.extend(std::iter::repeat_n(Kind::Boss, (1 + r / 20).min(4) as usize));
+        out.extend(std::iter::repeat_n(Kind::Boss, (1 + r / 60).min(4) as usize));
         budget *= 0.6;
     }
     // A new enemy gets a round to show off in.
     if let Some(new) = ENEMIES.into_iter().find(|k| unlocks(*k) == r && *k != Kind::Boss) {
-        for _ in 0..3 {
+        for _ in 0..2 {
             out.push(new);
             budget -= base_cost(new);
         }
@@ -78,7 +84,7 @@ pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
     let known: Vec<Kind> = ENEMIES.into_iter().filter(|k| unlocks(*k) <= r && *k != Kind::Boss).collect();
     // Each round leans on two or three kinds, so rounds feel different from each other.
     // The first ones always include clubbers. Later any type can lead, so the best answer changes.
-    let mut team = if r < 4 { vec![Kind::Melee] } else { vec![] };
+    let mut team = if r < 9 { vec![Kind::Melee] } else { vec![] };
     while team.len() < 3 {
         team.push(known[(rand() * known.len() as f32) as usize]);
     }
@@ -99,16 +105,16 @@ pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
 
 /// Seconds between enemies.
 pub fn gap(r: u32, count: usize) -> f32 {
-    ((16.0 + r as f32 * 0.8).min(45.0) / count.max(1) as f32).clamp(0.35, 2.2)
+    ((4.0 + r as f32 * 0.14).min(24.0) / count.max(1) as f32).clamp(0.3, 1.6)
 }
 
-/// Tech points for clearing round `r`.
+/// Tech points for clearing round `r`. Boss rounds pay more.
 pub fn points(r: u32) -> u32 {
-    2 + r / 6
+    if r % 10 == 0 { 3 } else { 1 }
 }
-/// Gold for clearing round `r`.
+/// Gold for clearing round `r`. Together with the bounties this is all there is, apart from the casino.
 pub fn purse(r: u32) -> f32 {
-    ((20.0 + 4.0 * r as f32) * wealth(r)).round()
+    ((34.0 + 1.0 * r as f32) * wealth(r)).round()
 }
 
 #[cfg(test)]

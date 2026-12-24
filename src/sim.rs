@@ -1,6 +1,7 @@
 //! The game itself: rounds, battle, gold and bets. No drawing or sound, so it can be tested headless.
 
 pub mod cards;
+pub mod gems;
 pub mod hero;
 pub mod map;
 pub mod rounds;
@@ -11,6 +12,7 @@ pub mod units;
 pub use slots::*;
 pub use units::*;
 
+use gems::{Perk, Perks};
 use cards::{Rules, Stage, Table, TableEvent};
 pub use hero::{Hero, HEROES};
 use std::collections::VecDeque;
@@ -24,14 +26,20 @@ pub fn lane_r() -> f32 {
 }
 pub const STEP: f32 = 1.0 / 60.0;
 /// Battle speed compared with the casino's clock, normally and while a bet is running.
-const PACE: f32 = 0.55;
-const PACE_BETTING: f32 = 0.25;
+const PACE: f32 = 0.8;
+const PACE_BETTING: f32 = 0.4;
+/// Whoever has nobody to fight in sight runs this much faster, so a round starts with the fight.
+const RUSH: f32 = 2.5;
+const SIGHT: f32 = 240.0;
 /// Orders that fit in the queue.
 pub const QUEUE_MAX: usize = 8;
 /// Part of the price that comes back for an order taken out of the queue.
 pub const CANCEL_BACK: f32 = 0.8;
 /// How fast troops train between rounds, compared with the casino's clock.
 const PACE_BREAK: f32 = 1.5;
+/// Extra pay after a round for smashing the enemy base, and for a base without a scratch.
+pub const SMASHED: f32 = 0.25;
+pub const UNHURT: f32 = 0.25;
 /// Troops won on the slots may push an army past its limit by this many.
 const EXTRA_MAX: usize = 10;
 const ENEMIES_MAX: usize = 26;
@@ -41,8 +49,7 @@ pub const BASE_HP: f32 = 700.0;
 /// Enough for one tower and a handful of troops, not both in style.
 pub const START_GOLD: f32 = 140.0;
 /// Gold for a kill compared with the enemy's price in the shop.
-const BOUNTY: f32 = 0.6;
-const INCOME: f32 = 2.0;
+const BOUNTY: f32 = 0.4;
 /// How much stronger and bigger a champion is.
 const GIANT: f32 = 2.5;
 /// How far a heavy unit's blow reaches past its target.
@@ -228,6 +235,8 @@ pub enum Event {
     BaseHit(Side),
     Shoot,
     Built((f32, f32)),
+    /// A Warlord fell and left a diamond.
+    Diamond { x: f32 },
     /// A hero used a power.
     Power(Hero),
     HeroLevel(u32),
@@ -262,6 +271,7 @@ pub enum Phase {
 pub struct Report {
     pub round: u32,
     pub points: u32,
+    pub gems: u32,
     pub gold: f32,
     /// You smashed the enemy base instead of waiting for the wave.
     pub smashed: bool,
@@ -304,6 +314,10 @@ pub struct Game {
     pub gold: f32,
     /// Tech points to spend.
     pub points: u32,
+    /// What the diamonds of all runs have bought.
+    pub perks: Perks,
+    /// Diamonds from this round's Warlords, not put away yet. See `take_gems`.
+    pub gems: u32,
     /// How many of them were bought with gold.
     pub bought: u32,
     pub techs: Techs,
@@ -330,6 +344,8 @@ pub struct Game {
     pub report: Option<Report>,
     /// What came back when an older save was loaded: gold for towers in the way, points for tower techs.
     pub refund: (f32, u32),
+    /// The save came from the time of fewer, longer rounds.
+    pub moved: bool,
     pub spin: Option<Spin>,
     /// The last card hand. It stays here after it ends so it can be shown.
     pub table: Option<Table>,
@@ -362,6 +378,8 @@ impl Game {
             phase: Phase::Break,
             gold: START_GOLD,
             points: 1,
+            perks: Perks::default(),
+            gems: 0,
             bought: 0,
             techs: Techs::default(),
             bases: [Base::new(BASE_HP), Base::new(rounds::gate(1))],
@@ -381,6 +399,7 @@ impl Game {
             wave_next: 0.0,
             report: None,
             refund: (0.0, 0),
+            moved: false,
             spin: None,
             table: None,
             speed: 1.0,
@@ -399,6 +418,32 @@ impl Game {
         };
         g.scout();
         g
+    }
+
+    /// A new run with everything the diamonds have bought.
+    pub fn with(seed: u64, perks: &Perks) -> Game {
+        let mut g = Game::new(seed);
+        g.gold += perks.n(Perk::Purse) * gems::PURSE;
+        g.points += perks.level(Perk::Learning);
+        g.hero_level += perks.level(Perk::Fame);
+        g.set_perks(perks);
+        g
+    }
+    /// For a run that goes on. What only counts at the start of a run waits for the next one.
+    pub fn set_perks(&mut self, perks: &Perks) {
+        self.perks = perks.clone();
+        self.fit_castle();
+    }
+    /// Hands over the diamonds won since the last time.
+    pub fn take_gems(&mut self) -> u32 {
+        std::mem::take(&mut self.gems)
+    }
+    /// The castle grew: the new health is added to what it has.
+    fn fit_castle(&mut self) {
+        let hp = self.castle_hp();
+        let b = &mut self.bases[0];
+        b.hp += hp - b.max_hp;
+        b.max_hp = hp;
     }
 
     /// xorshift64*, returning 0..1.
@@ -420,7 +465,7 @@ impl Game {
     }
     /// Health of the player's castle: every age builds a stronger one.
     fn castle_hp(&self) -> f32 {
-        BASE_HP * (1.0 + 0.25 * self.tech(Tech::Walls) + 0.2 * self.age() as f32)
+        BASE_HP * (1.0 + 0.25 * self.tech(Tech::Walls) + 0.2 * self.age() as f32) * self.perks.times(Perk::Stones)
     }
     /// The price of a troop in its present form.
     pub fn price(&self, kind: Kind) -> f32 {
@@ -462,18 +507,18 @@ impl Game {
 
     fn end_round(&mut self, smashed: bool) {
         let r = self.round;
-        let boss = if r % 10 == 0 { 3 } else { 0 };
-        let points = rounds::points(r) + boss + smashed as u32 + self.unhurt as u32;
+        let points = rounds::points(r);
         // Smashing the base also pays part of the bounty on everyone who never marched.
         let left: f32 = self.wave.iter().map(|k| self.bounty(*k)).sum();
-        let gold = (rounds::purse(r) + if smashed { left * 0.6 } else { 0.0 }).round();
+        let bonus = 1.0 + if smashed { SMASHED } else { 0.0 } + if self.unhurt { UNHURT } else { 0.0 };
+        let gold = (self.round_pay() * bonus + if smashed { left * 0.6 } else { 0.0 }).round();
         self.gold += gold;
         self.points += points;
-        self.report = Some(Report { round: r, points, gold, smashed, flawless: self.unhurt });
+        self.report = Some(Report { round: r, points, gems: self.gems, gold, smashed, flawless: self.unhurt });
         self.spell = None;
-        if self.hero.is_some() {
-            // Whoever starts late catches up.
-            self.hero_level += if self.hero_level + 1 < r { 2 } else { 1 };
+        // Every few rounds. Whoever starts late catches up.
+        if self.hero.is_some() && (r % hero::LEARNS == 0 || self.hero_level + 1 < r / hero::LEARNS) {
+            self.hero_level += 1;
             self.events.push(Event::HeroLevel(self.hero_level));
         }
         // Survivors go home and march again next round.
@@ -487,7 +532,7 @@ impl Game {
         self.shots.clear();
         self.meteors.clear();
         let b = &mut self.bases[0];
-        b.hp = (b.hp + b.max_hp * (0.08 + 0.1 * self.techs.n(Tech::Repairs))).min(b.max_hp);
+        b.hp = (b.hp + b.max_hp * (0.03 + 0.03 * self.techs.n(Tech::Repairs))).min(b.max_hp);
         self.round += 1;
         self.scout();
         self.phase = Phase::Break;
@@ -511,10 +556,7 @@ impl Game {
         let before = self.age();
         self.points -= self.techs.cost(t);
         self.techs.0[t as usize] += 1;
-        let hp = self.castle_hp();
-        let b = &mut self.bases[0];
-        b.hp += hp - b.max_hp;
-        b.max_hp = hp;
+        self.fit_castle();
         self.events.push(Event::Researched(t));
         if self.age() > before {
             self.events.push(Event::NewAge(self.age()));
@@ -597,7 +639,10 @@ impl Game {
     pub fn strength(&self, kind: Kind) -> (f32, f32) {
         let s = stats(kind, self.troop_age(kind));
         let [_, hit, hide] = tech::troop(kind);
-        (s.hp * (1.0 + 0.2 * self.tech(hide)), s.dmg * (1.0 + 0.2 * self.tech(hit)))
+        {
+            let old = self.perks.times(Perk::Veterans);
+            (s.hp * (1.0 + 0.2 * self.tech(hide)) * old, s.dmg * (1.0 + 0.2 * self.tech(hit)) * old)
+        }
     }
     /// How many of a kind wait inside the base.
     pub fn benched(&self, kind: Kind) -> usize {
@@ -621,7 +666,7 @@ impl Game {
         self.rand() < chance
     }
     pub fn train_time(&self, kind: Kind) -> f32 {
-        stats(kind, 0).train * 0.85f32.powf(self.tech(Tech::Drills))
+        stats(kind, 0).train * 0.85f32.powf(self.tech(Tech::Drills)) / self.perks.times(Perk::School)
     }
 
     pub fn tower_known(&self, kind: TowerKind) -> bool {
@@ -705,16 +750,15 @@ impl Game {
             }
         };
         match hero {
-            Hero::Ramesses => hurt(&mut self.units, 26.0 * force, 5.0),
-            Hero::Armstrong => hurt(&mut self.units, 60.0 * force, 0.0),
+            Hero::Ramesses => hurt(&mut self.units, hero::STORM * force, hero.lasts(self.hero_level)),
+            Hero::Armstrong => hurt(&mut self.units, hero::ROCKET * force, 0.0),
             Hero::Joan => {
                 self.units.iter_mut().filter(|u| u.side == Side::Player).for_each(|u| u.hp = u.max_hp);
                 let base = &mut self.bases[0];
-                base.hp = (base.hp + base.max_hp * 0.05).min(base.max_hp);
+                base.hp = (base.hp + base.max_hp * hero::MEND).min(base.max_hp);
             }
             Hero::Lincoln => {
-                let many = (5 + self.hero_level as usize / 5).min(12);
-                for _ in 0..many {
+                for _ in 0..hero::volunteers(self.hero_level) {
                     self.bases[0].bench.push_back((Kind::Melee, false));
                 }
             }
@@ -825,7 +869,7 @@ impl Game {
     }
     /// The most the insurance tech pays back this round.
     pub fn insurance(&self) -> f32 {
-        (50.0 * self.tech(Tech::Insurance) * rounds::wealth(self.round)).round()
+        (15.0 * self.tech(Tech::Insurance) * rounds::wealth(self.round)).round()
     }
     fn lost(&mut self, bet: f32) {
         let back = self.insurance().min(bet);
@@ -973,7 +1017,6 @@ impl Game {
         self.pace += (want - self.pace) * STEP * 4.0;
         self.dt = STEP * self.pace;
         self.time += self.dt;
-        self.gold += self.income() * self.dt;
         self.train();
         self.march();
         self.release();
@@ -994,9 +1037,10 @@ impl Game {
         }
     }
 
-    /// Gold each battle second.
-    pub fn income(&self) -> f32 {
-        INCOME * rounds::wealth(self.round) * (1.0 + 0.25 * self.tech(Tech::Taxes) + 0.1 * self.age() as f32 + if self.led_by(Hero::Ramesses) { 0.3 } else { 0.0 })
+    /// Gold for getting through this round, without any extras.
+    pub fn round_pay(&self) -> f32 {
+        let more = 0.25 * self.tech(Tech::Taxes) + 0.1 * self.age() as f32 + if self.led_by(Hero::Ramesses) { 0.3 } else { 0.0 };
+        (rounds::purse(self.round) * (1.0 + more) * self.perks.times(Perk::Treasury)).round()
     }
 
     fn train(&mut self) {
@@ -1054,7 +1098,7 @@ impl Game {
             let (hp, dmg) = self.strength(kind);
             (hp, dmg, 1.0)
         } else {
-            let p = rounds::power(self.round);
+            let p = rounds::power(self.round) * if kind == Kind::Boss { rounds::boss(self.round) } else { 1.0 };
             (s.hp * p, s.dmg * p, rounds::haste(self.round))
         };
         let hp = hp * big;
@@ -1113,7 +1157,7 @@ impl Game {
                         TowerKind::Storm => 0.12,
                         _ => 0.45,
                     },
-                    dmg: s.dmg * harder,
+                    dmg: s.dmg * harder * self.perks.times(Perk::Builders),
                     age: t.form(),
                     tower: Some(t.kind),
                     unseen: false,
@@ -1189,6 +1233,10 @@ impl Game {
         let mut rng = self.rng;
         let snapshot: Vec<(u32, Side, Kind, f32, f32)> =
             self.units.iter().map(|u| (u.id, u.side, u.kind, u.x, enemy_stats(u.kind).half)).collect();
+        // What an enemy slows down for: everything that can shoot at it
+        let mut posts: Vec<((f32, f32), f32)> = self.towers.iter().map(|t| (t.at, t.stats().range)).collect();
+        posts.extend(self.hero.as_ref().map(|p| (p.at, 150.0)));
+        posts.extend((0..GUNS.len()).filter_map(|i| self.gun(i)).map(|s| (WALL, s.range)));
         for u in &mut self.units {
             let s = enemy_stats(u.kind);
             let dir = u.side.dir();
@@ -1276,6 +1324,9 @@ impl Game {
                     }
                 }
             } else if room > 5.0 {
+                let at = map::at(u.x);
+                let alone = foe.0 > SIGHT && !(foes && posts.iter().any(|(p, range)| map::dist(*p, at) < range + 20.0));
+                let speed = speed * if alone { RUSH } else { 1.0 };
                 u.x += dir * speed * self.dt;
                 u.walk += speed * self.dt;
             }
@@ -1395,7 +1446,7 @@ impl Game {
 
     /// Gold for killing an enemy this round.
     fn bounty(&self, kind: Kind) -> f32 {
-        base_cost(kind) * BOUNTY * rounds::wealth(self.round) * (1.0 + 0.1 * self.tech(Tech::Bounties))
+        self.perks.times(Perk::Treasury) * base_cost(kind) * BOUNTY * rounds::wealth(self.round) * (1.0 + 0.1 * self.tech(Tech::Bounties))
     }
     fn bury_dead(&mut self) {
         for i in 0..self.units.len() {
@@ -1410,6 +1461,10 @@ impl Game {
                 self.gold += amount;
                 self.tally.kills += 1;
                 self.events.push(Event::Gold { x, amount });
+                if self.units[i].kind == Kind::Boss {
+                    self.gems += 1;
+                    self.events.push(Event::Diamond { x });
+                }
             }
         }
         self.units.retain(|u| u.hp > 0.0);
@@ -1430,7 +1485,7 @@ impl Game {
         let held = self.spin.as_ref().map_or(0.0, |s| s.bet) + table;
         let t = &self.tally;
         [
-            "save 4".to_string(),
+            "save 5".to_string(),
             format!("seed {}", self.seed),
             format!("round {}", self.round),
             format!("gold {}", self.gold + held),
@@ -1452,27 +1507,42 @@ impl Game {
 
     /// Reads a saved game. Anything unreadable gives None rather than a broken game.
     pub fn load(text: &str, rng: u64) -> Option<Game> {
+        Game::load_with(text, rng, &Perks::default())
+    }
+    pub fn load_with(text: &str, rng: u64, perks: &Perks) -> Option<Game> {
         let get = |key: &str| {
             text.lines().find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix(' ').or(v.is_empty().then_some(""))))
         };
         let num = |key: &str| get(key)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
         // Version 1 had another path and one age for everything. Version 2 had three ages.
-        // Until version 4 towers were upgraded in the tech tree.
+        // Until version 4 towers were upgraded in the tech tree. Until version 5 there were fewer, longer rounds.
         let version = match get("save")? {
             "1" => 1,
             "2" => 2,
             "3" => 3,
             "4" => 4,
+            "5" => 5,
             _ => return None,
         };
         let mut g = Game::new(get("seed")?.parse().ok()?);
         g.rng = mix(rng);
+        g.perks = perks.clone();
         g.round = get("round")?.parse::<u32>().ok().filter(|r| (1..100_000).contains(r))?;
+        if version < 5 {
+            g.round = 1 + ((g.round - 1) as f32 * rounds::SPLIT).round() as u32;
+        }
         g.gold = num("gold")?;
         g.points = get("points")?.parse().ok()?;
         g.bought = get("bought")?.parse().ok()?;
         (g.techs, g.refund.1) = Techs::load(get("techs")?, version < 3)?;
         g.points += g.refund.1;
+        if version < 5 {
+            // Ages take more points now. Whoever was in one gets what is missing to stay there.
+            let spent = g.techs.spent();
+            let age = [0, 6, 16, 30, 48, 70].iter().rposition(|p| spent >= *p).unwrap_or(0);
+            g.points += AGE_POINTS[age].saturating_sub(spent);
+            g.moved = true;
+        }
         g.bases[0].max_hp = g.castle_hp();
         g.bases[0].hp = num("hp")?.clamp(1.0, g.bases[0].max_hp);
         g.bet = num("bet")?.max(1.0);

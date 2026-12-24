@@ -1,10 +1,11 @@
 //! Every full page and sheet: home, tech tree, the break between rounds, help, enemies, pause and the end.
 
 use super::*;
+use sim::gems::PERKS;
 use sim::tech::{Tech, PAGES, TREE};
 
 /// Where the panel between rounds sits: over the enemy's land. It folds away to show the map.
-const BREAK: Rect = Rect { x: 668.0, y: 84.0, w: 584.0, h: 298.0 };
+pub const BREAK: Rect = Rect { x: 668.0, y: 84.0, w: 584.0, h: 298.0 };
 
 /// Two short lines read better than one tiny one.
 fn halves(line: &str) -> [&str; 2] {
@@ -15,7 +16,7 @@ fn halves(line: &str) -> [&str; 2] {
 impl App {
     /// Home draws its own scenery instead of the battle, also behind the sheets opened from it.
     pub fn on_home(&self) -> bool {
-        let sheet = matches!(self.screen, Screen::Help | Screen::Enemies);
+        let sheet = matches!(self.screen, Screen::Help | Screen::Enemies | Screen::Vault);
         self.screen == Screen::Home || (sheet && self.behind == Screen::Home)
     }
 
@@ -88,6 +89,7 @@ impl App {
         match self.screen {
             Screen::Help => self.draw_help(),
             Screen::Enemies => self.draw_enemies(),
+            Screen::Vault => self.draw_vault(),
             _ => {}
         }
     }
@@ -98,7 +100,7 @@ impl App {
         let sound = if self.audio.on { "Sound: on" } else { "Sound: off" };
         let full = save::full_screen(self.full);
         let screen = if full == Some(true) { "Full screen: on" } else { "Full screen: off" };
-        let mut y = 210.0;
+        let mut y = 206.0;
         // The big button carries on with a saved run, or starts the first one.
         let first = match run {
             Some(r) => format!("Continue round {r}"),
@@ -113,9 +115,10 @@ impl App {
             }
             return;
         }
-        y += 94.0;
+        y += 90.0;
+        let gems = format!("Diamond upgrades: {}", self.vault.gems);
         let new = if sure { "Sure? This ends your run" } else { "New game" };
-        let rows: Vec<(&str, usize)> = [(new, 0), ("How to play", 1), ("Enemies", 2), (sound, 3), (screen, 4), ("Quit", 5)]
+        let rows: Vec<(&str, usize)> = [(new, 0), (&gems, 6), ("How to play", 1), ("Enemies", 2), (sound, 3), (screen, 4), ("Quit", 5)]
             .into_iter()
             .filter(|r| match r.1 {
                 0 => run.is_some(),
@@ -125,10 +128,10 @@ impl App {
                 _ => true,
             }).collect();
         for (label, what) in rows {
-            let r = Rect::new(W / 2.0 - 140.0, y, 280.0, 42.0);
-            let (hit, lift) = self.button(r, if what == 0 && sure { GOLD } else { CREAM }, true);
-            self.text(label, W / 2.0, y + 28.0 + lift, 23.0, INK, 0.5);
-            y += 53.0;
+            let r = Rect::new(W / 2.0 - 140.0, y, 280.0, 36.0);
+            let (hit, lift) = self.button(r, if what == 0 && sure { GOLD } else if what == 6 { rgb(0xbfe9f7) } else { CREAM }, true);
+            self.text(label, W / 2.0, y + 25.0 + lift, 22.0, INK, 0.5);
+            y += 46.0;
             if hit {
                 match what {
                     0 if sure => return self.new_game(),
@@ -136,6 +139,7 @@ impl App {
                     1 => self.show(Screen::Help),
                     2 => self.show(Screen::Enemies),
                     4 => self.fill(),
+                    6 => self.show(Screen::Vault),
                     5 => std::process::exit(0),
                     _ => self.audio.on = !self.audio.on,
                 }
@@ -177,14 +181,23 @@ impl App {
             Some(r) => {
                 let head = if r.smashed { "Enemy base smashed!".into() } else { format!("Round {} cleared!", r.round) };
                 let extra = match (r.smashed, r.flawless) {
-                    (true, true) => " (+2 for smashing it without a scratch)",
-                    (true, false) => " (+1 for smashing the base)",
-                    (false, true) => " (+1 for taking no damage)",
+                    (true, true) => " (+50%, base unhurt)",
+                    (true, false) => " (+25%)",
+                    (false, true) => " (+25%, base unhurt)",
                     _ => "",
                 };
-                (head, format!("+{} gold, +{} tech points{extra}", num(r.gold), r.points))
+                (head, {
+                    let s = if r.points == 1 { "" } else { "s" };
+                    let gems = match r.gems {
+                        0 => String::new(),
+                        1 => ", +1 diamond".to_string(),
+                        n => format!(", +{n} diamonds"),
+                    };
+                    format!("+{} tech point{s}{gems}, +{} gold{extra}", r.points, num(r.gold))
+                })
             }
             None if g.round == 1 => ("Get ready".into(), "Buy troops, place towers or try your luck first.".to_string()),
+            None if g.moved => ("Welcome back".into(), format!("Rounds are shorter now, so yours became round {}.", g.round)),
             None if g.refund != (0.0, 0) => {
                 let line = match g.refund {
                     (_, 0) => "Some towers were in the way and were paid back in gold.".to_string(),
@@ -262,7 +275,9 @@ impl App {
         let r = Rect::new(b.x + 288.0, b.y + 221.0, 270.0, 52.0);
         let (hit, lift) = self.button(r, RED, true);
         self.text(&format!("Start round {}", self.game.round), r.x + 135.0, r.y + 27.0 + lift, 26.0, CREAM, 0.5);
-        self.text("Enter", r.x + 135.0, r.y + 44.0 + lift, 15.0, CREAM, 0.5);
+        let pays = format!("pays {} gold and up", num(self.game.round_pay()));
+        let line = if self.auto { format!("In {:.0} s, {pays}", (AUTO_WAIT - self.rested).ceil()) } else { format!("Enter, {pays}") };
+        self.text(&line, r.x + 135.0, r.y + 44.0 + lift, 15.0, CREAM, 0.5);
         if hit {
             self.start_round();
         }
@@ -456,7 +471,7 @@ impl App {
         let rows = [
             ("A new castle".to_string(), format!("+{} health for your base", num(BASE_HP * 0.2))),
             (casino.to_string(), format!("The jackpot now pays {} times the bet", num(slots::jackpot(age)))),
-            ("A richer land".to_string(), "10% more steady gold".to_string()),
+            ("A richer land".to_string(), "10% more gold after each round".to_string()),
             ("New forms".to_string(), "Troops learn them, towers buy them".to_string()),
             (format!("A new hero: {}", hero.name), hero.bonus.to_string()),
         ];
@@ -485,14 +500,15 @@ impl App {
         let rows = [
             ("Beat round after round", "A round ends when every enemy is beaten or their base falls. There is no last round."),
             ("Buy troops, place towers", "New troops join in the first rounds. Towers fit anywhere beside the path. Click one to upgrade it."),
-            ("Bring a hero", "One figure from history at a time gives you a bonus, and soon a power over the whole map."),
+            ("Bring a hero", "One figure from history at a time. Point at the hero's card to see the bonus and the power."),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
             ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),
+            ("Collect diamonds", "Every tenth round brings a Warlord. Beat it for a diamond: its upgrades last for all your runs."),
             ("Keep your base standing", "The run ends when your base has no health left. It heals a little after each round."),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
-            let ly = y + 114.0 + i as f32 * 69.0;
+            let ly = y + 108.0 + i as f32 * 61.0;
             let (sx, foot) = (x + 76.0, ly + 38.0);
             let us = team(Side::Player);
             match i {
@@ -506,7 +522,8 @@ impl App {
                     }
                 }
                 4 => symbol(Sym::Coin, sx, ly + 8.0, 0.8, 0),
-                5 => Fig::new(sx, foot, 1.0, 0.95).unit(Kind::Melee, 2, us, 0.0, 0.0).draw(0.0, false),
+                5 => Fig::new(sx, foot, 1.0, 0.85).unit(Kind::Melee, 2, us, 0.0, 0.0).draw(0.0, false),
+                6 => gem(sx, ly + 8.0, 21.0),
                 _ => {
                     // The wall goes on for a long way, so only its end is shown.
                     self.fit.clip(Some(Rect::new(sx - 40.0, ly - 40.0, 84.0, 84.0)));
@@ -515,7 +532,54 @@ impl App {
                 }
             }
             self.text(head, x + 134.0, ly, 26.0, rgb(0xa92a2c), 0.0);
-            self.text(line, x + 134.0, ly + 28.0, 18.0, INK, 0.0);
+            self.text(line, x + 134.0, ly + 25.0, 17.5, INK, 0.0);
+        }
+        self.back_button(y);
+    }
+
+    /// Permanent upgrades, bought with the diamonds that Warlords leave.
+    pub fn draw_vault(&mut self) {
+        self.shade(0.55);
+        let (x, y) = self.sheet(1040.0, 650.0);
+        self.text("Diamond upgrades", x + 42.0, y + 72.0, 40.0, rgb(0xa92a2c), 0.0);
+        self.text("Every Warlord you beat leaves a diamond. These upgrades stay for all your runs.", x + 42.0, y + 98.0, 17.0, INK, 0.0);
+        let n = format!("{}", self.vault.gems);
+        let w = self.text(&n, x + 996.0, y + 78.0, 42.0, INK, 1.0);
+        gem(x + 996.0 - w - 32.0, y + 64.0, 20.0);
+        for (i, info) in PERKS.iter().enumerate() {
+            let r = Rect::new(x + 36.0 + (i % 4) as f32 * 244.0, y + 118.0 + (i / 4) as f32 * 222.0, 236.0, 206.0);
+            let (level, cost) = (self.vault.perks.level(info.perk), self.vault.cost(info.perk));
+            let can = self.vault.can_buy(info.perk);
+            let paper = if cost.is_none() { rgb(0x8fcf9c) } else if can { rgb(0xd5f1fa) } else { rgb(0xf0d6a2) };
+            let hot = can && self.over(r);
+            rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 9.0, 14.0, INK);
+            rrect(r.x, r.y, r.w, r.h, 11.0, if hot { mix(paper, WHITE, 0.5) } else { paper });
+            let mid = r.x + r.w / 2.0;
+            self.text(info.name, mid, r.y + 34.0, 24.0, rgb(0xa92a2c), 0.5);
+            for (n, part) in halves(info.gives).iter().enumerate() {
+                self.text(part, mid, r.y + 66.0 + n as f32 * 21.0, 17.0, INK, 0.5);
+            }
+            let of = if info.max > 0 { format!("Level {level} of {}", info.max) } else { format!("Level {level}") };
+            self.text(&of, mid, r.y + 122.0, 17.0, rgb(0x1c6b52), 0.5);
+            match cost {
+                Some(c) => {
+                    let b = Rect::new(mid - 62.0, r.y + 142.0, 124.0, 44.0);
+                    rrect(b.x, b.y, b.w, b.h, 11.0, if can { rgb(0x2f7fa8) } else { rgb(0xb9a48e) });
+                    gem(mid - 20.0, b.y + 22.0, 12.0);
+                    self.text(&format!("{c}"), mid + 14.0, b.y + 31.0, 26.0, CREAM, 0.5);
+                }
+                None => {
+                    self.text("Finished", mid, r.y + 172.0, 22.0, INK, 0.5);
+                }
+            }
+            if hot && self.click {
+                self.click = false;
+                self.vault.buy(info.perk);
+                save::put(save::Slot::Vault, &self.vault.save());
+                self.game.set_perks(&self.vault.perks);
+                self.health[0] = self.game.bases[0].hp;
+                self.audio.play(&self.audio.win, 0.5);
+            }
         }
         self.back_button(y);
     }
@@ -600,20 +664,24 @@ impl App {
             ("Enemies beaten", format!("{}", t.kills)),
             ("Gold bet", format!("{} in {} bets", num(t.wagered.round()), t.bets)),
             ("Casino paid you", format!("{} gold, {} troops", num(t.gold_won.round()), t.units_won)),
-            ("Techs learned", format!("{}", self.game.techs.0.iter().sum::<u32>())),
+            ("Diamonds to spend", format!("{}", self.vault.gems)),
         ];
         for (i, (a, b)) in rows.iter().enumerate() {
             let ly = y + 178.0 + i as f32 * 42.0;
             self.text(a, x + 60.0, ly, 26.0, rgb(0x7d3a35), 0.0);
             self.text(b, x + 600.0, ly, 26.0, INK, 1.0);
         }
-        for (i, label) in ["Play again", "Home page"].iter().enumerate() {
-            let r = Rect::new(W / 2.0 - 262.0 + i as f32 * 272.0, y + 362.0, 252.0, 66.0);
-            let (hit, lift) = self.button(r, [RED, BRASS][i], true);
-            self.text(label, r.x + 126.0, r.y + 44.0 + lift, 34.0, if i == 0 { CREAM } else { INK }, 0.5);
+        for (i, label) in ["Play again", "Diamonds", "Home page"].iter().enumerate() {
+            let r = Rect::new(W / 2.0 - 294.0 + i as f32 * 200.0, y + 362.0, 188.0, 62.0);
+            let (hit, lift) = self.button(r, [RED, rgb(0xbfe9f7), BRASS][i], true);
+            self.text(label, r.x + 94.0, r.y + 40.0 + lift, 27.0, if i == 0 { CREAM } else { INK }, 0.5);
             if hit {
                 self.click = false;
-                if i == 0 { self.new_game() } else { self.go_home() }
+                match i {
+                    0 => self.new_game(),
+                    1 => self.show(Screen::Vault),
+                    _ => self.go_home(),
+                }
                 return;
             }
         }

@@ -12,6 +12,7 @@ use art::*;
 use audio::Audio;
 use macroquad::prelude::*;
 use sim::cards::{baccarat_pays, is_red, Dealt, Finish, Pick, Rules, Spot, Stage, PICKS, ROLL, SPOTS, WHEEL};
+use sim::gems::Vault;
 use sim::*;
 
 const W: f32 = 1280.0;
@@ -151,7 +152,12 @@ enum Screen {
     Enemies,
     /// A new age has begun.
     Age,
+    /// Diamonds and permanent upgrades.
+    Vault,
 }
+
+/// Seconds between rounds when they start by themselves.
+const AUTO_WAIT: f32 = 6.0;
 
 /// The sizes letters are drawn in, in pixels. The nearest larger one is scaled down.
 const LETTERS: [u16; 12] = [12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160];
@@ -167,6 +173,11 @@ struct App {
     /// The best round ever reached, and whether this game set it.
     best: u32,
     record: bool,
+    /// Diamonds and the permanent upgrades they bought.
+    vault: Vault,
+    /// Rounds start by themselves, and how long this break has lasted.
+    auto: bool,
+    rested: f32,
     /// The run as it was last saved. Empty when there is none.
     saved: String,
     /// Seconds until the next look at whether something needs saving.
@@ -262,12 +273,12 @@ impl App {
     }
 
     fn new_game(&mut self) {
-        self.begin(Game::new(miniquad::date::now().to_bits()));
+        self.begin(Game::with(miniquad::date::now().to_bits(), &self.vault.perks));
         self.keep();
     }
     /// The saved run, if there is a readable one.
     fn saved_game(&self) -> Option<Game> {
-        Game::load(&self.saved, miniquad::date::now().to_bits())
+        Game::load_with(&self.saved, miniquad::date::now().to_bits(), &self.vault.perks)
     }
     fn begin(&mut self, game: Game) {
         self.game = game;
@@ -278,6 +289,7 @@ impl App {
         self.record = false;
         self.sure = false;
         self.owed = 0.0;
+        self.rested = 0.0;
         self.over = 0.0;
         self.hurt = [0.0; 2];
         self.banner = (String::new(), 9.0);
@@ -300,6 +312,14 @@ impl App {
             self.record = self.best > 0;
             self.best = self.game.round;
             save::put(save::Slot::Best, &self.best.to_string());
+        }
+    }
+    /// Puts the diamonds of this round away. They are safe from here on, whatever happens to the run.
+    fn bank(&mut self) {
+        let gems = self.game.take_gems();
+        if gems > 0 {
+            self.vault.gems += gems;
+            save::put(save::Slot::Vault, &self.vault.save());
         }
     }
     fn show(&mut self, page: Screen) {
@@ -371,6 +391,12 @@ impl App {
                     self.hit_ago[i] = 0.0;
                     self.burst(BASE_FRONT[i] - side.dir() * 20.0, BASE_FOOT - 40.0, 4, rgb(0xa9a39a), 150.0, false);
                 }
+                Event::Diamond { x } => {
+                    let p = place(x);
+                    self.burst(p.x, p.y - 40.0, 40, rgb(0x8fe3ff), 420.0, false);
+                    self.floaters.push(Floater { at: p - vec2(0.0, 110.0), text: "+1 diamond".into(), life: 2.6, c: rgb(0x9fe8ff) });
+                    self.audio.play(&self.audio.jackpot, 0.5);
+                }
                 Event::Built(at) => {
                     self.burst(at.0, at.1, 14, CREAM, 170.0, false);
                     self.audio.play(&self.audio.stop, 0.5);
@@ -390,8 +416,16 @@ impl App {
                     let ours = matches!(hero, Hero::Joan | Hero::Lincoln);
                     let c = rgb([0xbfe8ff, 0xe8c070, 0xffe28a, 0xfff3d6, 0x8ff0a8, 0xffb040][hero as usize]);
                     let at: Vec<f32> = self.game.units.iter().filter(|u| (u.side == Side::Player) == ours).map(|u| u.x).collect();
+                    let lost = match hero {
+                        Hero::Ramesses => hero::STORM,
+                        Hero::Armstrong => hero::ROCKET,
+                        _ => 0.0,
+                    } * hero::strength(self.game.hero_level);
                     for x in at.into_iter().take(40) {
                         let p = place(x);
+                        if lost > 0.0 {
+                            self.floaters.push(Floater { at: p - vec2(0.0, 58.0), text: format!("-{}", num(lost.round())), life: 1.6, c: rgb(0xffb09f) });
+                        }
                         self.burst(p.x, p.y - 20.0, 9, c, 220.0, false);
                     }
                 }
@@ -436,6 +470,8 @@ impl App {
                         self.shake = 1.0;
                         self.audio.play(&self.audio.boom, 0.6);
                     }
+                    self.bank();
+                    self.rested = 0.0;
                     self.keep();
                 }
                 Event::Researched(t) => {
@@ -662,7 +698,7 @@ impl App {
                     }
                 }
             }
-            Screen::Odds | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
+            Screen::Odds | Screen::Vault | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
                 let again = [(O, Screen::Odds), (T, Screen::Tech), (Enter, Screen::Age)].iter().any(|(k, s)| is_key_pressed(*k) && self.screen == *s);
                 if self.screen == Screen::Tech {
                     for (i, k) in [Key1, Key2, Key3, Key4, Key5].into_iter().enumerate().take(tech::PAGES.len()) {
@@ -704,6 +740,9 @@ impl App {
                 }
                 if is_key_pressed(F) {
                     self.faster();
+                }
+                if is_key_pressed(G) {
+                    self.switch_auto();
                 }
                 if is_key_pressed(Enter) && self.game.phase == Phase::Break {
                     self.start_round();
@@ -775,6 +814,10 @@ impl App {
     }
 
     /// Steps the battle speed through 1x, 2x and 3x.
+    fn switch_auto(&mut self) {
+        self.auto = !self.auto;
+        self.rested = 0.0;
+    }
     fn faster(&mut self) {
         self.game.speed = self.game.speed % 3.0 + 1.0;
     }
@@ -792,10 +835,19 @@ impl App {
             }
             if self.game.phase == Phase::Over {
                 if self.over == 0.0 {
+                    self.bank();
                     save::put(save::Slot::Run, "");
                     self.saved.clear();
                 }
                 self.over += dt;
+            }
+            // With auto on, the next round waits just long enough to look around, and for whoever is busy placing or betting.
+            let busy = self.placing.is_some() || self.chosen.is_some() || self.dragging || self.game.betting();
+            if self.auto && self.game.phase == Phase::Break && !busy {
+                self.rested += dt;
+                if self.rested > AUTO_WAIT {
+                    self.start_round();
+                }
             }
             self.save_in -= dt;
             if self.save_in < 0.0 && self.game.phase == Phase::Break && !self.game.betting() {
@@ -955,6 +1007,26 @@ impl App {
                     Fig::new(p.x, p.y, *face, size)
                         .unit(u.kind, u.age, team(u.side), u.walk * 0.8, u.swing)
                         .draw(u.flash, false);
+                    // What a hero's power is doing to them
+                    let (foe, high) = (u.side == Side::Enemy, tall(u.kind) * size);
+                    match g.spell.map(|s| s.0) {
+                        Some(Hero::Otzi) if foe => {
+                            let w = half + 9.0;
+                            rrect(p.x - w, p.y - high - 3.0, w * 2.0, high + 9.0, 7.0, fade(rgb(0xe8fbff), 0.9));
+                            rrect(p.x - w + 2.0, p.y - high - 1.0, w * 2.0 - 4.0, high + 5.0, 6.0, rgb(0x9bdcf5));
+                            Fig::new(p.x, p.y, *face, size).unit(u.kind, u.age, team(u.side), u.walk * 0.8, 0.0).draw(0.0, false);
+                            rrect(p.x - w + 2.0, p.y - high - 1.0, w * 2.0 - 4.0, high + 5.0, 6.0, fade(rgb(0xbfeeff), 0.45));
+                            draw_line(p.x - w * 0.5, p.y - high * 0.75, p.x - w * 0.1, p.y - high * 0.95, 2.5, fade(WHITE, 0.8));
+                        }
+                        Some(Hero::Turing) if foe => {
+                            let at = *p - vec2(0.0, high + 32.0);
+                            self.loud("Back!", at.x, at.y, 14.0, rgb(0x8ff0a8), 0.5);
+                        }
+                        Some(Hero::Joan) if !foe => {
+                            draw_ellipse_lines(p.x, p.y, half + 9.0, 7.0, 0.0, 3.0, GOLD);
+                        }
+                        _ => {}
+                    }
                     if let Some(c) = u.class.filter(|_| u.side == Side::Enemy) {
                         badge(c, p.x, p.y - tall(u.kind) * size - 15.0, if u.kind == Kind::Boss { 11.0 } else { 7.0 });
                     }
@@ -1159,8 +1231,21 @@ impl App {
             // Say why the bar is going down.
             if g.phase == Phase::Battle && self.hit_ago[i] < 1.5 {
                 let why = if i == 0 { "Enemies are hitting your base" } else { "Your troops are hitting the base" };
-                self.loud(why, x + BAR * align, y + if i == 1 { 54.0 } else if g.hero.is_some() { 126.0 } else { 76.0 }, 18.0, rgb(0xffb09f), align);
+                self.loud(why, x + BAR * align, y + if i == 1 { 82.0 } else if g.hero.is_some() { 126.0 } else { 76.0 }, 18.0, rgb(0xffb09f), align);
             }
+        }
+        // Diamonds, which open the page of permanent upgrades
+        let r = Rect::new(self.fit.r - 20.0 - 176.0, self.fit.t + 52.0, 176.0, 26.0);
+        let hot = self.over(r) && self.screen == Screen::Play;
+        rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 10.0, INK);
+        rrect(r.x, r.y, r.w, r.h, 8.0, if hot { rgb(0x3f7fa3) } else { rgb(0x2f5f7d) });
+        gem(r.x + 18.0, r.y + 13.0, 8.5);
+        let n = self.vault.gems + g.gems;
+        let w = self.text(&format!("{n}"), r.x + 34.0, r.y + 19.5, 18.0, CREAM, 0.0);
+        self.text("Upgrades", r.x + 44.0 + w, r.y + 19.0, 15.0, CREAM, 0.0);
+        if hot && self.click {
+            self.click = false;
+            return self.show(Screen::Vault);
         }
         // How far it is to the next age
         let (x, y) = (self.fit.l + 20.0, self.fit.t + 52.0);
@@ -1202,6 +1287,7 @@ impl App {
             let (r, a) = (self.power_pill(), p.hero.about());
             let known = g.hero_level >= hero::POWER_AT;
             let ready = g.power_ready();
+            let working = g.spell.map(|s| s.1);
             let glow = if ready { 0.5 + 0.5 * (self.clock * 5.0).sin() } else { 0.0 };
             rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 14.0, mix(INK, GOLD, glow));
             rrect(r.x, r.y, r.w, r.h, 11.0, rgb(0x5d4038));
@@ -1213,22 +1299,27 @@ impl App {
             let line = match () {
                 _ if !known => format!("Level {}, power at {}", g.hero_level, hero::POWER_AT),
                 _ if ready => format!("Level {}: press X", g.hero_level),
+                _ if working.is_some() => format!("Working: {:.1} s left", working.unwrap_or(0.0)),
                 _ if g.phase == Phase::Battle => format!("Level {}: in {:.0} s", g.hero_level, g.rest.ceil()),
                 _ => format!("Level {}", g.hero_level),
             };
             self.text(a.power, r.x + 48.0, r.y + 19.0, 18.0, CREAM, 0.0);
             self.text(&line, r.x + 48.0, r.y + 36.0, 14.0, CREAM, 0.0);
-            if self.over(r) && self.click && self.screen == Screen::Play {
-                self.game.use_power();
-                self.click = false;
+            if self.over(r) && self.screen == Screen::Play {
+                self.hero_sheet(p.hero, r.x, r.y + r.h + 10.0);
+                if self.click {
+                    self.game.use_power();
+                    self.click = false;
+                }
             }
         }
         let g = &self.game;
 
         // Small round buttons under the clock
         let speed = format!("Speed {}x (F)", g.speed);
-        for (i, label) in ["Pause", &speed, "Tech (T)"].iter().enumerate() {
-            let r = Rect::new(W / 2.0 - 183.0 + i as f32 * 124.0, self.fit.t + 56.0, 118.0, 28.0);
+        let auto = if self.auto { "Auto on (G)" } else { "Auto off (G)" };
+        for (i, label) in ["Pause", &speed, auto, "Tech (T)"].iter().enumerate() {
+            let r = Rect::new(W / 2.0 - 245.0 + i as f32 * 124.0, self.fit.t + 56.0, 118.0, 28.0);
             let hot = self.over(r);
             rrect(r.x, r.y, r.w, r.h, 12.0, fade(INK, if hot { 0.9 } else { 0.72 }));
             self.text(label, r.x + r.w / 2.0, r.y + 20.0, 18.0, CREAM, 0.5);
@@ -1236,11 +1327,38 @@ impl App {
                 match i {
                     0 => self.screen = Screen::Paused,
                     1 => self.faster(),
+                    2 => self.switch_auto(),
                     _ => self.show(Screen::Tech),
                 }
                 self.click = false;
             }
         }
+    }
+
+    /// Everything about a hero, with the numbers at the present level.
+    fn hero_sheet(&self, h: Hero, x: f32, y: f32) {
+        let (a, now) = (h.about(), self.game.hero_level);
+        let (w, high) = (424.0, 152.0);
+        rrect(x - 3.0, y - 3.0, w + 6.0, high + 6.0, 13.0, INK);
+        rrect(x, y, w, high, 10.0, CREAM);
+        let red = rgb(0xa3261e);
+        let (l, r) = (x + 14.0, x + w - 14.0);
+        let n = self.text(a.name, l, y + 26.0, 21.0, red, 0.0);
+        self.text(a.who, l + n + 9.0, y + 26.0, 14.5, rgb(0x7d3a35), 0.0);
+        self.text(&format!("Level {now}"), r, y + 26.0, 17.0, rgb(0x1c6b52), 1.0);
+        self.text(&format!("Always: {}", a.bonus.to_lowercase()), l, y + 48.0, 16.0, INK, 0.0);
+        draw_line(l, y + 57.0, r, y + 57.0, 1.5, rgb(0xe3c48c));
+        let level = now.max(hero::POWER_AT);
+        self.text(&format!("Power: {}", a.power), l, y + 78.0, 18.0, red, 0.0);
+        for (i, line) in h.power(level).iter().enumerate() {
+            self.text(line, l, y + 98.0 + i as f32 * 18.0, 16.0, INK, 0.0);
+        }
+        let when = if now < hero::POWER_AT {
+            format!("Learned at level {}. A level comes every {} rounds.", hero::POWER_AT, hero::LEARNS)
+        } else {
+            format!("Ready {:.0} s into each round, then again after {:.0} s.", hero::WARM_UP, hero::REST)
+        };
+        self.text(&when, l, y + 139.0, 14.5, rgb(0x1c6b52), 0.0);
     }
 
     fn draw_panel(&mut self) {
@@ -1509,12 +1627,14 @@ impl App {
         let (left, right) = self.shelf();
         let pitch = (right - left + 8.0) / HEROES.len() as f32;
         let mut shown = self.game.hero.as_ref().map(|p| p.hero);
+        let mut sheet = None;
         for (i, h) in HEROES.into_iter().enumerate() {
             let r = Rect::new(left + i as f32 * pitch, 547.0, pitch - 8.0, 155.0);
             let (a, g) = (h.about(), &self.game);
             let (known, here, on) = (g.hero_known(h), g.led_by(h), g.can_hero(h));
             if self.over(r) {
                 shown = Some(h);
+                sheet = Some((h, r.x));
             }
             let paper = match () {
                 _ if self.placing == Some(Placing::Hero(h)) => GOLD,
@@ -1549,11 +1669,16 @@ impl App {
         let line = match shown {
             Some(h) => {
                 let a = h.about();
-                format!("{}, {}. {}: {}.", a.name, a.who, a.power, a.does)
+                format!("{}: {}. Power: {} {}.", a.name, a.bonus.to_lowercase(), a.power, a.does)
             }
-            None => format!("One hero at a time. Heroes gain a level each round and learn a power for the whole map at level {}.", hero::POWER_AT),
+            None => format!("One hero at a time. A level every {} rounds, and at level {} a power over the whole map.", hero::LEARNS, hero::POWER_AT),
         };
         self.text(&line, left + 12.0, 531.5, 15.0, INK, 0.0);
+        if let Some((h, x)) = sheet.filter(|_| self.screen == Screen::Play && self.placing.is_none()) {
+            // Beside the panel between rounds, not under it
+            let end = if self.game.phase == Phase::Break && !self.folded { pages::BREAK.x - 12.0 } else { right };
+            self.hero_sheet(h, x.min(end - 424.0), PANEL - 166.0);
+        }
     }
 
     fn draw_machine(&mut self) {
@@ -2061,6 +2186,7 @@ impl App {
             Screen::Paused => self.draw_paused(),
             Screen::Odds => self.draw_odds(),
             Screen::Age => self.draw_age(),
+            Screen::Vault => self.draw_vault(),
             Screen::Play if self.game.phase == Phase::Over => self.draw_end(),
             Screen::Play => {}
         }
@@ -2157,6 +2283,9 @@ async fn main() {
         behind: Screen::Home,
         best: save::get(save::Slot::Best).and_then(|b| b.trim().parse().ok()).unwrap_or(0),
         record: false,
+        vault: save::get(save::Slot::Vault).and_then(|v| Vault::load(&v)).unwrap_or_default(),
+        auto: false,
+        rested: 0.0,
         saved: save::get(save::Slot::Run).unwrap_or_default(),
         save_in: 0.0,
         tech_page: 0,
@@ -2189,6 +2318,14 @@ async fn main() {
         mouse: Vec2::ZERO,
         banner: (String::new(), 9.0),
     };
+    if save::get(save::Slot::Vault).is_none() {
+        // The first visit since rounds became shorter: the best round is counted in the new ones.
+        if app.best > 0 {
+            app.best = 1 + ((app.best - 1) as f32 * rounds::SPLIT).round() as u32;
+            save::put(save::Slot::Best, &app.best.to_string());
+        }
+        save::put(save::Slot::Vault, &app.vault.save());
+    }
     loop {
         app.frame();
         next_frame().await;

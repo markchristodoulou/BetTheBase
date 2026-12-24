@@ -154,7 +154,7 @@ pub const AGE_NAMES: [&str; AGES] = ["Stone Age", "Bronze Age", "Middle Ages", "
 pub const THE_AGE: [&str; AGES] =
     ["the Stone Age", "the Bronze Age", "the Middle Ages", "the Civil War", "modern warfare", "the Space Age"];
 /// Tech points that have to go into upgrades, all together, to enter each age.
-pub const AGE_POINTS: [u32; AGES] = [0, 6, 16, 30, 48, 70];
+pub const AGE_POINTS: [u32; AGES] = [0, 9, 28, 55, 88, 122];
 /// What each age multiplies prices and strength by.
 pub const AGE_COST: [f32; AGES] = [1.0, 1.8, 3.2, 5.6, 9.0, 16.0];
 /// Towers are bought once and stay, so theirs rise faster.

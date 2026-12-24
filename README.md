@@ -4,10 +4,17 @@ A war game with a winding path, towers and a casino in your base.
 It mixes Age of War, Bloons Tower Defense, slots, blackjack, baccarat and roulette.
 There are six ages: Stone, Bronze, Middle Ages, Civil War, Modern warfare and Space.
 Points spent in the tech tree add up to the next age, which brings a new castle, a better casino and new forms to learn.
+The Space Age comes at about round 90, and 100 rounds take about an hour.
 Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop, and gold on upgrades for each single tower.
+Kills pay at once, and every round pays a lump sum at its end.
 All gold is in-game only.
 
 Play it in your browser: https://markchristodoulou.github.io/BetTheBase/
+
+## Diamonds
+
+Every tenth round brings a Warlord, and each one you beat leaves a diamond.
+Diamonds buy permanent upgrades that stay for all later runs: more starting gold and points, stronger troops, towers and castle, and more.
 
 ## Run it
 
@@ -32,7 +39,8 @@ Between rounds, the minus on a troop card sends one home for a little gold.
 
 Each age brings one figure from history: Ötzi, Ramesses, Joan of Arc, Lincoln, Turing and Armstrong.
 One hero at a time stands beside the path, shoots, and gives a bonus to your side. Moving the hero is free.
-A hero gains a level when you win a round. From level 3 the hero has a power that covers the whole map, ready once every minute of battle.
+A hero gains a level every five rounds. From level 3 the hero has a power that covers the whole map: ready 6 seconds into each round, and again after 40.
+Point at a hero's card, or at the power button on the map, to see exactly what it does.
 
 ## Castle defences
 
@@ -46,7 +54,7 @@ Click a tower to upgrade that one or sell it.
 
 - To place a hero, open the Heroes cards, pick one, and click beside the path. X uses the hero's power.
 - 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel. Backspace: take the last troop out of the queue.
-- Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x).
+- Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x). G: start rounds automatically.
 - C: change casino game. Space: spin or deal. O: odds.
 - Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
 - Blackjack: H hit, S stand, D double, V split a pair (up to three hands). Baccarat and roulette: A changes what you bet on.
@@ -56,6 +64,7 @@ Click a tower to upgrade that one or sell it.
 
 - `src/units.rs`: every troop, enemy and tower with its numbers. Start here to tune the game.
 - `src/hero.rs`: the heroes, with their prices, bonuses and powers.
+- `src/gems.rs`: the permanent upgrades and their prices.
 - `src/rounds.rs`: what each round sends, how fast enemies grow, and what a round pays.
 - `src/tech.rs`: the tech tree, with prices and limits.
 - `src/slots.rs`: slot machine odds and prizes.
@@ -66,7 +75,7 @@ Click a tower to upgrade that one or sell it.
 - `src/audio.rs`: the sounds, made in code.
 - `src/main.rs`: window, battle screen, casino and effects. `src/pages.rs`: home page, tech tree and other pages.
 - `.github/workflows/pages.yml`: tests the game and publishes the browser version on every push.
-- `src/save.rs`: keeps your run and best round (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).
+- `src/save.rs`: keeps your run, best round and diamonds (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).
 
 The font is Lilita One, under the SIL Open Font License (see `assets/LilitaOne-OFL.txt`).
 `web/mq_js_bundle.js` comes from macroquad (MIT or Apache-2.0).

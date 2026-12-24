@@ -35,9 +35,9 @@ fn only_one_bet_at_a_time_and_the_battle_slows() {
     assert!(g.start_hand(Rules::Baccarat(Pick::Banker)));
     assert!(!g.start_spin() && !g.start_hand(Rules::Blackjack));
     run(&mut g, 1.5);
-    assert!(g.betting() && g.pace < 0.35, "{}", g.pace);
+    assert!(g.betting() && g.pace < 0.5, "{}", g.pace);
     run(&mut g, 9.0);
-    assert!(!g.betting() && g.pace > 0.5, "{}", g.pace);
+    assert!(!g.betting() && g.pace > 0.7, "{}", g.pace);
     assert!(g.start_spin());
 }
 
@@ -100,7 +100,9 @@ fn both_ways_to_win_a_round() {
     g.step();
     let r = g.report.unwrap();
     assert!(r.smashed && r.flawless && g.round == 2 && g.phase == Phase::Break);
-    assert_eq!(g.points, 1 + rounds::points(1) + 2);
+    assert_eq!((g.points, r.gems), (1 + rounds::points(1), 0));
+    // Pay comes in one lump, with a quarter more each for smashing the base and for a base without a scratch.
+    assert!(r.gold >= 1.5 * Game::new(4).round_pay() && g.gold == START_GOLD + r.gold);
 
     let mut g = Game::new(4);
     g.start_round();
@@ -142,12 +144,12 @@ fn techs_need_points_and_order() {
     assert!(g.research(Tech::Walls) && g.bases[0].hp == BASE_HP * 1.25);
     assert!(!g.research(Tech::HeavyHit), "no points left");
     g.points = 100;
-    // Six points lead to the Bronze Age: a stronger castle, and the first new form of everything.
+    // Nine points lead to the Bronze Age: a stronger castle, and the first new form of everything.
     assert!(!g.research(Tech::HeavyUp) && g.age() == 0);
     g.events.clear();
-    assert!(g.research(Tech::Walls) && g.research(Tech::Walls) && g.age() == 1);
+    assert!(g.research(Tech::Walls) && g.research(Tech::Walls) && g.age() == 0 && g.research(Tech::Walls) && g.age() == 1);
     assert!(g.events.iter().any(|e| matches!(e, Event::NewAge(1))));
-    assert_eq!(g.bases[0].max_hp, BASE_HP * 1.95);
+    assert_eq!(g.bases[0].max_hp, BASE_HP * 2.2);
     // Each troop climbs by itself.
     assert!(!g.research(Tech::Quake) && g.research(Tech::HeavyUp) && !g.research(Tech::HeavyUp) && g.research(Tech::Quake));
     while g.age() < 2 {
@@ -181,17 +183,45 @@ fn saved_games_come_back_the_same() {
     assert!(stray.refund.0 > 0.0 && stray.towers.is_empty() && stray.gold == g.gold + stray.refund.0);
     // Before version 4 towers had techs instead of upgrades of their own.
     let techs = format!("techs {}", g.techs.save());
-    let old = g.save().replace("save 4", "save 3").replace(&techs, &format!("techs {}", ["1"; 56].join(",")));
+    let old = g.save().replace("save 5", "save 3").replace(&techs, &format!("techs {}", ["1"; 56].join(",")));
     let old = Game::load(&old.replace(":0:210:", ":3:210:").replace(":1:1:0", ""), 1).unwrap();
     assert_eq!((old.towers[0].ups, old.refund), ([3, 0, 0, 0], (0.0, 23)));
-    assert_eq!(old.points, g.points + 23);
+    // Rounds were longer then, and ages took fewer points. What is missing for the age comes as a gift.
+    assert_eq!((old.round, old.moved), (60, true));
+    assert_eq!(old.points, g.points + 23 + AGE_POINTS[5] - old.techs.spent().min(AGE_POINTS[5]));
     // An empty tower list and a running bet both survive.
     let mut fresh = Game::new(2);
     fresh.start_spin();
     assert_eq!(Game::load(&fresh.save(), 1).unwrap().gold, START_GOLD);
-    for bad in ["", "save 4", "save 5\nround 4", &g.save().replace("gold ", "gold x"), &g.save().replace("round 12", "round 0")] {
+    for bad in ["", "save 5", "save 6\nround 4", &g.save().replace("gold ", "gold x"), &g.save().replace("round 12", "round 0")] {
         assert!(Game::load(bad, 1).is_none(), "{bad}");
     }
+}
+
+#[test]
+fn warlords_leave_diamonds_that_make_later_runs_stronger() {
+    let mut g = Game::new(8);
+    g.round = 10;
+    g.start_round();
+    g.wave.clear();
+    g.spawn(Side::Enemy, Kind::Boss, false);
+    g.units[0].hp = 0.0;
+    run(&mut g, 0.1);
+    assert_eq!((g.phase, g.report.unwrap().gems, g.take_gems(), g.take_gems()), (Phase::Break, 1, 1, 0));
+
+    let mut v = gems::Vault { gems: 99, ..Default::default() };
+    for p in gems::PERKS {
+        assert!(v.buy(p.perk));
+    }
+    let (plain, better) = (Game::new(8), Game::with(8, &v.perks));
+    assert_eq!((better.gold, better.points, better.hero_level), (START_GOLD + gems::PURSE, 2, 2));
+    assert!(better.strength(Kind::Melee).0 > plain.strength(Kind::Melee).0 && better.round_pay() > plain.round_pay());
+    assert!(better.train_time(Kind::Melee) < plain.train_time(Kind::Melee) && better.bases[0].hp > BASE_HP);
+    // A run in progress keeps its health when it is loaded, and no start bonus comes twice.
+    let mut worn = Game::with(8, &v.perks);
+    worn.bases[0].hp = 300.0;
+    let back = Game::load_with(&worn.save(), 1, &v.perks).unwrap();
+    assert_eq!((back.bases[0].hp, back.bases[0].max_hp, back.gold), (300.0, worn.bases[0].max_hp, worn.gold));
 }
 
 #[test]
@@ -281,6 +311,13 @@ struct Plan {
     tech: bool,
     hero: bool,
     mix: Mix,
+    /// Levels of every permanent upgrade.
+    gems: u32,
+}
+impl Plan {
+    fn perks(&self) -> Perks {
+        Perks(gems::PERKS.map(|p| if p.max > 0 { self.gems.min(p.max) } else { self.gems }))
+    }
 }
 /// Which troops a bot trains.
 #[derive(Clone, Copy, PartialEq)]
@@ -320,16 +357,16 @@ static SPOTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(||
 /// The rounds in which bots entered each age, added up, and then how many did.
 static AGED: [AtomicUsize; 2 * AGES] = [const { AtomicUsize::new(0) }; 2 * AGES];
 
-/// Returns the round it lost in, the minutes it took and its gold after some rounds, in armies of its best fighter.
-fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
+/// Returns the round it lost in, the minutes it took and its gold after some rounds, in fighters, with the minute it got there.
+fn play(p: Plan, seed: u64) -> (u32, f32, [(f32, f32); 4]) {
     use Tech::*;
-    let mut g = Game::new(seed * 31 + 5);
+    let mut g = Game::with(seed * 31 + 5, &p.perks());
     let mut ticks = 0u32;
     let (mut main, mut planned) = (Kind::Melee, 0);
-    let mut rich = [0.0; 4];
+    let mut rich = [(0.0, 0.0); 4];
     let mut seen = 1;
     let mut aged = 0;
-    while g.phase != Phase::Over && ticks < 60 * 60 * 240 && g.round < 40 {
+    while g.phase != Phase::Over && ticks < 60 * 60 * 240 && g.round < 160 {
         ticks += 1;
         g.step();
         g.events.clear();
@@ -384,7 +421,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
         };
         let all = (0..g.towers.len()).flat_map(|i| TRACKS.map(|t| (i, t))).filter(|(i, t)| g.upgrade_cost(*i, *t).is_some());
         let best = all.max_by(|a, b| good(a).total_cmp(&good(b)));
-        if let Some((i, t)) = best.filter(|_| !p.army || g.towers.len() > g.round as usize / 2 && ticks % 90 == 0) {
+        if let Some((i, t)) = best.filter(|_| !p.army || g.towers.len() > g.round as usize / 9 && ticks % 90 == 0) {
             g.upgrade(i, t);
         }
         while aged < g.age() {
@@ -394,22 +431,22 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
         }
         if g.round != seen {
             seen = g.round;
-            if let Some(i) = [3, 6, 12, 20].iter().position(|r| *r == seen) {
-                rich[i] = g.gold / g.price(Kind::Melee);
+            if let Some(i) = [10, 30, 60, 90].iter().position(|r| *r == seen) {
+                rich[i] = ((g.gold / g.price(Kind::Melee)).round(), (ticks as f32 / 360.0).round() / 10.0);
             }
         }
         if p.tech && g.gold > g.point_price() * 2.0 {
             g.buy_point();
         }
         let mine = g.towers.len();
-        let want = p.towers.min(if p.army { 1 + g.round as usize / 2 } else { 10 });
+        let want = p.towers.min(if p.army { 1 + g.round as usize / 9 } else { 10 });
         if mine < want {
             let kinds = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Spear, TowerKind::Storm];
             let k = kinds[mine % 5];
             let k = if g.tower_known(k) { k } else { TowerKind::Spear };
             g.build(k, SPOTS[mine + 1]);
         }
-        if p.hero && g.round > 1 {
+        if p.hero && g.round > 5 {
             // The newest hero once it is no longer much of the purse
             let new = HEROES[g.age()];
             if !g.led_by(new) && g.gold > g.hero_cost(new) * if g.hero.is_some() { 3.0 } else { 1.0 } {
@@ -454,7 +491,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
 #[test]
 fn balance() {
     let n: u64 = std::env::var("GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
-    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, hero: true, mix: Mix::Any };
+    let all = Plan { name: "everything", bets: 0.0, share: 0.0, towers: 10, army: true, tech: true, hero: true, mix: Mix::Any, gems: 0 };
     let plans = [
         Plan { name: "nothing at all", towers: 0, army: false, tech: false, hero: false, ..all },
         Plan { name: "no tech", hero: false, tech: false, ..all },
@@ -477,10 +514,13 @@ fn balance() {
         Plan { name: "only fire throwers", mix: Mix::Only(Kind::Bomber), ..all },
         Plan { name: "only strongmen", mix: Mix::Only(Kind::Strong), ..all },
         Plan { name: "only rams", mix: Mix::Only(Kind::Ram), ..all },
+        Plan { name: "24 diamonds", gems: 2, ..all },
+        Plan { name: "80 diamonds", gems: 4, ..all },
     ];
     let (mut mids, mut means) = (vec![], vec![]);
-    for p in plans {
-        let mut runs: Vec<(u32, f32, [f32; 4])> = std::thread::scope(|s| {
+    let only = std::env::var("PLANS").unwrap_or_default();
+    for p in plans.into_iter().filter(|p| only.is_empty() || only.split(',').any(|o| o == p.name)) {
+        let mut runs: Vec<(u32, f32, [(f32, f32); 4])> = std::thread::scope(|s| {
             let parts: Vec<_> =
                 (0..4).map(|t| s.spawn(move || (0..n).filter(|i| i % 4 == t).map(|i| play(p, i)).collect::<Vec<_>>())).collect();
             parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
@@ -495,7 +535,7 @@ fn balance() {
         println!("  entered the ages in rounds {}", ages.join(", "));
         let mid = runs[runs.len() / 2];
         println!(
-            "{:26} average {:.1}, lost in round {:3} (from {} to {}), about {:.0} min, rich {:.1?}",
+            "{:26} average {:.1}, lost in round {:3} (from {} to {}), about {:.0} min, rich {:?}",
             p.name,
             runs.iter().map(|r| r.0 as f32).sum::<f32>() / n as f32,
             mid.0,
@@ -507,12 +547,15 @@ fn balance() {
         mids.push(mid.0);
         means.push(runs.iter().map(|r| r.0 as f32).sum::<f32>() / n as f32);
     }
+    if !only.is_empty() {
+        return;
+    }
     // A few games say little about this, so it is only judged over many.
     assert!(n < 60 || means[9] > means[10], "bringing the right types must beat bringing the wrong ones");
-    assert!(mids[0] <= 2, "doing nothing must lose");
-    assert!(mids[4] > mids[1] + 3, "tech must matter");
-    assert!(n < 60 || means[4] + 2.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
-    assert!(mids[8] <= mids[4] + 1, "going all in all the time must not be the best plan");
+    assert!(mids[0] <= 6, "doing nothing must lose");
+    assert!(mids[4] > mids[1] + 10, "tech must matter");
+    assert!(n < 60 || means[4] + 6.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
+    assert!(mids[8] <= mids[4] + 4, "going all in all the time must not be the best plan");
 }
 
 #[test]
@@ -596,7 +639,7 @@ fn newer_troops_join_in_turn_and_do_their_jobs() {
     let mut g = Game::new(4);
     g.gold = 9999.0;
     assert_eq!(KINDS.map(|k| g.can_buy(k)), [true, true, true, true, false, false, false, false, false]);
-    g.round = 6;
+    g.round = 14;
     assert!(KINDS.iter().all(|k| g.can_buy(*k)));
     assert!(KINDS.iter().enumerate().all(|(i, k)| *k as usize == i), "saves store the place in the list");
     g.buy(Kind::Ram);

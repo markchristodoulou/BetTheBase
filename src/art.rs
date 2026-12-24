@@ -1636,6 +1636,24 @@ pub fn coin(x: f32, y: f32, r: f32) {
     draw_poly(x, y, 4, r * 0.32, 90.0, BRASS);
 }
 
+/// A cut diamond, `r` wide to each side.
+pub fn gem(x: f32, y: f32, r: f32) {
+    for (r, light, mid, dark) in [(r + 2.5, INK, INK, INK), (r, rgb(0xc9f3ff), rgb(0x6fd0f5), rgb(0x3a9fd6))] {
+        let (top, girdle, tip) = (y - r * 0.75, y - r * 0.2, y + r * 0.95);
+        let p = |dx: f32, y: f32| vec2(x + dx * r, y);
+        for (a, b, c, colour) in [
+            (p(-0.55, top), p(-1.0, girdle), p(0.0, girdle), mid),
+            (p(-0.55, top), p(0.55, top), p(0.0, girdle), light),
+            (p(0.55, top), p(1.0, girdle), p(0.0, girdle), mid),
+            (p(-1.0, girdle), p(-0.4, girdle), p(0.0, tip), mid),
+            (p(-0.4, girdle), p(0.4, girdle), p(0.0, tip), light),
+            (p(0.4, girdle), p(1.0, girdle), p(0.0, tip), dark),
+        ] {
+            draw_triangle(a, b, c, colour);
+        }
+    }
+}
+
 pub fn symbol(sym: Sym, x: f32, y: f32, s: f32, age: usize) {
     let mut f = Fig::new(x, y, 1.0, s);
     let later = age != 0 && age != 2;
