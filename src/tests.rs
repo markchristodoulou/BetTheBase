@@ -790,3 +790,24 @@ fn the_castle_defends_itself_once_taught() {
     assert!(hurt(&[Tech::Archers], Kind::Balloon).0 > 0.0 && hurt(&[Tech::Cannon], Kind::Balloon).0 == 0.0);
     assert!(hurt(&[Tech::IronGate], Kind::Melee).1 <= hurt(&[], Kind::Melee).1);
 }
+
+#[test]
+fn what_a_player_does_is_counted_once_per_round() {
+    let mut g = Game::new(5);
+    g.gold = 10_000.0;
+    assert!(g.buy(Kind::Melee) && g.buy(Kind::Melee));
+    g.bet = 50.0;
+    assert!(g.start_spin());
+    run(&mut g, 5.0);
+    assert!(g.start_hand(Rules::Baccarat(Pick::Tie)));
+    assert_eq!(g.notes.get("troop_melee"), 2.0);
+    assert_eq!(g.notes.get("wagered_slots"), 50.0);
+    assert_eq!(g.notes.get("bets_baccarat"), 1.0);
+    g.start_round();
+    g.bases[0].hp = 0.0;
+    g.step();
+    let facts = g.round_facts(&[]);
+    assert!(facts.starts_with(r#"{"round":1,"result":"lost""#), "{facts}");
+    assert!(facts.contains(r#""troop_melee":2"#) && facts.ends_with('}'), "{facts}");
+    assert_eq!(g.notes.get("troop_melee"), 0.0);
+}

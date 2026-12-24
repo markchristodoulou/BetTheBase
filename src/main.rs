@@ -14,6 +14,7 @@ use audio::Audio;
 use macroquad::prelude::*;
 use sim::cards::{baccarat_pays, is_red, Dealt, Finish, Pick, Rules, Spot, Stage, PICKS, ROLL, SPOTS, WHEEL};
 use sim::gems::Vault;
+use sim::stats::Fact;
 use sim::*;
 
 const W: f32 = 1280.0;
@@ -291,6 +292,11 @@ impl App {
         (hot && self.click, lift)
     }
 
+    /// Tells the page how a round ended. See `src/stats.rs`.
+    fn tell_round(&mut self) {
+        let facts = self.game.round_facts(&[("casino_popup", Fact::Yes(self.popup)), ("auto", Fact::Yes(self.auto)), ("best", Fact::Num(self.best as f32))]);
+        save::tell("round_end", &facts);
+    }
     fn new_game(&mut self) {
         self.begin(Game::with(miniquad::date::now().to_bits(), &self.vault.perks));
         self.keep();
@@ -322,6 +328,8 @@ impl App {
         self.hit_ago = [9.0; 2];
         self.health = [0, 1].map(|i| self.game.bases[i].hp);
         self.screen = Screen::Play;
+        let facts = [("round", Fact::Num(self.game.round as f32)), ("best", Fact::Num(self.best as f32))];
+        save::tell("run_start", &stats::Notes::default().json(&facts));
     }
     /// Saves the run. Only used between rounds, so a round always restarts from its beginning.
     fn keep(&mut self) {
@@ -483,6 +491,7 @@ impl App {
                 }
                 Event::RoundStart => {
                     let round = self.game.round;
+                    save::tell("round_start", &format!("{{\"round\":{round}}}"));
                     let new = ENEMIES.into_iter().find(|k| rounds::unlocks(*k) == round && round > 1);
                     let boss = round % 10 == 0;
                     let line = match new {
@@ -497,6 +506,7 @@ impl App {
                     self.audio.play(s, 0.5);
                 }
                 Event::RoundEnd => {
+                    self.tell_round();
                     self.audio.play(&self.audio.fanfare, 0.4);
                     self.health = [0, 1].map(|i| self.game.bases[i].hp);
                     self.lost = [(0.0, 0.0); 2];
@@ -931,6 +941,7 @@ impl App {
             }
             if self.game.phase == Phase::Over {
                 if self.over == 0.0 {
+                    self.tell_round();
                     self.bank();
                     save::put(save::Slot::Run, "");
                     self.saved.clear();

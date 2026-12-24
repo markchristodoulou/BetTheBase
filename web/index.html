@@ -35,6 +35,46 @@ canvas{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-actio
     imports.env.save_len = slot => new TextEncoder().encode(read(slot)).length;
     imports.env.save_get = (slot, ptr, len) => new Uint8Array(wasm_memory.buffer, ptr, len).set(new TextEncoder().encode(read(slot)).subarray(0, len));
   } });
+  // Anonymous play stats, only on the public page and only while they are switched on. Nothing here says who
+  // plays: the id is random, is never stored and is gone when the page closes.
+  const stats = {
+    key: '', url: 'https://eu.i.posthog.com/i/v0/e/', id: Math.random().toString(36).slice(2) + Date.now().toString(36),
+    state: 0, visit: 0, round: 0, fighting: false, seconds: 0, since: performance.now(),
+    remember(name, value) { try { if (value === undefined) return localStorage.getItem(name); localStorage.setItem(name, value); } catch { return null; } },
+    send(event, facts) {
+      if (this.state !== 2) return;
+      const properties = { ...facts, visit: this.visit, touch: matchMedia('(pointer: coarse)').matches, version: this.version,
+        $process_person_profile: false, $geoip_disable: true };
+      fetch(this.url, { method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: this.key, event, distinct_id: this.id, properties }) }).catch(() => {});
+    },
+    tell(event, facts) {
+      if (event === 'round_end') this.round = facts.round + (facts.result !== 'lost'); else this.round = facts.round;
+      this.fighting = event === 'round_start';
+      if (event !== 'round_start') this.send(event, facts);
+    },
+  };
+  if (stats.key && location.hostname === 'markchristodoulou.github.io') {
+    const choice = stats.remember('bet-the-base-stats');
+    stats.state = choice === 'off' || (!choice && (navigator.globalPrivacyControl || navigator.doNotTrack === '1')) ? 1 : 2;
+    stats.version = (document.querySelector('script[src*="mq_js_bundle"]').src.split('v=')[1]) || 'dev';
+    // How many times this browser has opened the game. Only the count is kept.
+    if (stats.state === 2) stats.remember('bet-the-base-visits', stats.visit = 1 + (+stats.remember('bet-the-base-visits') || 0));
+    // Leaving the page or switching away from it. The last one of a visit says where the player stopped.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) { stats.since = performance.now(); return; }
+      stats.seconds += (performance.now() - stats.since) / 1000;
+      stats.send('leave', { round: stats.round, fighting: stats.fighting, seconds: Math.round(stats.seconds) });
+    });
+  }
+  miniquad_add_plugin({ name: 'stats', version: 1, on_init: () => {}, register_plugin: imports => {
+    imports.env.stats_state = () => stats.state;
+    imports.env.stats_switch = () => { stats.state = 3 - stats.state; stats.remember('bet-the-base-stats', stats.state === 2 ? 'on' : 'off'); };
+    imports.env.stats_tell = (ptr, len) => {
+      const [event, facts] = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len)).split('\n');
+      try { stats.tell(event, JSON.parse(facts)); } catch (e) { console.warn(e); }
+    };
+  } });
   // Compile from bytes, so it works whatever content type the host sends.
   WebAssembly.compileStreaming = undefined;
   load('game.wasm');

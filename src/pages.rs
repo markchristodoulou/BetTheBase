@@ -148,6 +148,15 @@ impl App {
         if self.best > 0 {
             self.loud(&format!("Best round: {}", self.best), W / 2.0, y + 22.0, 26.0, rgb(0xffe28a), 0.5);
         }
+        if let Some(on) = save::counting() {
+            let line = if on { "Anonymous play stats help improve the game. Tap here to turn them off" } else { "Anonymous play stats are off. Tap here to turn them on" };
+            let r = Rect::new(W / 2.0 - 330.0, 688.0, 660.0, 32.0);
+            self.loud(line, W / 2.0, 710.0, 19.0, if self.over(r) { WHITE } else { CREAM }, 0.5);
+            if self.click && self.over(r) {
+                self.click = false;
+                save::switch_counting();
+            }
+        }
     }
 
     /// Between rounds: how it went, who comes next, and the way on.

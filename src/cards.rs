@@ -26,6 +26,15 @@ pub enum Rules {
     Baccarat(Pick),
     Roulette(Spot),
 }
+impl Rules {
+    pub fn name(self) -> &'static str {
+        match self {
+            Rules::Blackjack => "blackjack",
+            Rules::Baccarat(_) => "baccarat",
+            Rules::Roulette(_) => "roulette",
+        }
+    }
+}
 
 /// Where a roulette bet sits.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

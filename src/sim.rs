@@ -6,6 +6,7 @@ pub mod hero;
 pub mod map;
 pub mod rounds;
 pub mod slots;
+pub mod stats;
 pub mod tech;
 pub mod units;
 
@@ -16,6 +17,7 @@ use gems::{Perk, Perks};
 use cards::{Rules, Stage, Table, TableEvent};
 pub use hero::{Hero, HEROES};
 use std::collections::VecDeque;
+use stats::Fact;
 use tech::{Tech, Techs};
 
 /// How far along the path the wall of the player's base stands.
@@ -389,6 +391,8 @@ pub struct Game {
     /// The insurance tech has not paid out yet this round.
     insured: bool,
     pub tally: Tally,
+    /// What the player did since the last round ended.
+    pub notes: stats::Notes,
     pub events: Vec<Event>,
     /// Seconds of battle this round.
     pub time: f32,
@@ -437,6 +441,7 @@ impl Game {
             all_in: false,
             insured: true,
             tally: Tally::default(),
+            notes: Default::default(),
             events: vec![],
             time: 0.0,
             unhurt: true,
@@ -613,6 +618,7 @@ impl Game {
         let before = self.age();
         self.points -= self.techs.cost(t);
         self.techs.0[t as usize] += 1;
+        self.notes.add(&format!("tech_{t:?}"), 1.0);
         self.fit_castle();
         self.events.push(Event::Researched(t));
         if self.age() > before {
@@ -633,6 +639,7 @@ impl Game {
         if ok {
             self.gold -= self.point_price();
             self.bought += 1;
+            self.notes.add("bought_point", 1.0);
             self.points += 1;
         }
         ok
@@ -670,6 +677,7 @@ impl Game {
         let paid = self.price(kind);
         self.gold -= paid;
         self.queue.push_back(Order { kind, paid });
+        self.notes.add(&format!("troop_{kind:?}"), 1.0);
         true
     }
     /// Gold for taking an order out of the queue.
@@ -752,6 +760,7 @@ impl Game {
         let spent = self.tower_cost(kind);
         self.gold -= spent;
         self.towers.push(Tower::new(kind, at, spent));
+        self.notes.add(&format!("tower_{kind:?}"), 1.0);
         self.events.push(Event::Built(at));
         true
     }
@@ -781,6 +790,7 @@ impl Game {
         if !same {
             self.gold += old.map_or(0.0, |p| (p.spent * 0.6).round()) - spent;
             self.rest = self.rest.max(hero::WARM_UP);
+            self.notes.add(&format!("hero_{hero:?}"), 1.0);
         }
         self.hero = Some(Post { hero, at, cooldown: 0.5, dir: if at.0 < map::MIDDLE { 1.0 } else { -1.0 }, spent });
         self.events.push(Event::Built(at));
@@ -798,6 +808,7 @@ impl Game {
     pub fn use_power(&mut self) -> bool {
         let Some(hero) = self.hero.as_ref().map(|p| p.hero).filter(|_| self.power_ready()) else { return false };
         self.rest = hero::REST;
+        self.notes.add(&format!("power_{hero:?}"), 1.0);
         let force = hero::strength(self.hero_level);
         self.spell = Some((hero, hero.lasts(self.hero_level)));
         let hurt = |units: &mut Vec<Unit>, dmg: f32, slow: f32| {
@@ -891,6 +902,7 @@ impl Game {
         let t = &mut self.towers[i];
         t.ups[track as usize] += 1;
         t.spent += cost;
+        self.notes.add(&format!("upgrade_{track:?}"), 1.0);
         let at = t.at;
         self.events.push(Event::Built(at));
         true
@@ -902,6 +914,7 @@ impl Game {
         let ok = self.phase != Phase::Over && i < self.towers.len();
         if ok {
             self.gold += self.sell_price(i);
+            self.notes.add(&format!("sold_{:?}", self.towers[i].kind), 1.0);
             self.towers.remove(i);
         }
         ok
@@ -931,6 +944,10 @@ impl Game {
         self.tally.wagered += bet;
         bet
     }
+    fn note_bet(&mut self, game: &str, bet: f32) {
+        self.notes.add(&format!("bets_{game}"), 1.0);
+        self.notes.add(&format!("wagered_{game}"), bet);
+    }
     /// The most the insurance tech pays back this round.
     pub fn insurance(&self) -> f32 {
         (15.0 * self.tech(Tech::Insurance) * rounds::wealth(self.round)).round()
@@ -949,6 +966,7 @@ impl Game {
             return false;
         }
         let bet = self.place_bet();
+        self.note_bet("slots", bet);
         let charm = self.techs.level(Tech::Charm);
         let rng = &mut self.rng;
         let mut rand = || next(rng);
@@ -965,6 +983,7 @@ impl Game {
             return false;
         }
         let bet = self.place_bet();
+        self.note_bet(rules.name(), bet);
         self.table = Some(Table::new(rules, bet, || self.rand()));
         true
     }
@@ -978,6 +997,7 @@ impl Game {
         self.all_in = false;
         self.tally.bets += 1;
         self.tally.wagered += total;
+        self.note_bet("roulette", total);
         self.table = Table::wheel(chips, || next(&mut self.rng));
         true
     }
@@ -1004,6 +1024,7 @@ impl Game {
         let extra = self.table.as_ref().map_or(0.0, |t| t.stake);
         self.gold -= extra;
         self.tally.wagered += extra;
+        self.notes.add("wagered_blackjack", extra);
         self.play_card(act)
     }
     fn play_card(&mut self, act: fn(&mut Table) -> bool) -> bool {
@@ -1018,6 +1039,7 @@ impl Game {
         let prize = prize(outcome, age, bet);
         self.gold += prize.gold;
         self.tally.gold_won += prize.gold;
+        self.notes.add("won_slots", prize.gold);
         if let Some((kind, count)) = prize.troops {
             self.tally.units_won += count as u32;
             for _ in 0..count {
@@ -1067,9 +1089,10 @@ impl Game {
         match t.step() {
             Some(TableEvent::Card) => self.events.push(Event::Card),
             Some(TableEvent::Settled) => {
-                let (back, bet) = (t.back, t.bet);
+                let (back, bet, game) = (t.back, t.bet, t.rules.name());
                 self.gold += back;
                 self.tally.gold_won += back;
+                self.notes.add(&format!("won_{game}"), back);
                 if back <= 0.0 {
                     self.lost(bet);
                 }
@@ -1633,6 +1656,37 @@ impl Game {
             }
         }
         self.units.retain(|u| u.hp > 0.0);
+    }
+
+    // ---- Counting ----
+
+    /// How the round went that just ended or was just lost, as JSON, with everything the player did in it.
+    /// Starts counting again from zero.
+    pub fn round_facts(&mut self, more: &[(&str, Fact)]) -> String {
+        let report = self.report.filter(|_| self.phase != Phase::Over);
+        let result = match report {
+            None => "lost",
+            Some(r) if r.smashed => "smashed",
+            Some(_) => "won",
+        };
+        let mut facts = vec![
+            ("round", Fact::Num(report.map_or(self.round, |r| r.round) as f32)),
+            ("result", Fact::Word(result)),
+            ("flawless", Fact::Yes(report.is_some_and(|r| r.flawless))),
+            ("battle_seconds", Fact::Num(self.time)),
+            ("castle_left", Fact::Num((self.bases[0].hp / self.bases[0].max_hp).max(0.0))),
+            ("gold", Fact::Num(self.gold)),
+            ("paid", Fact::Num(report.map_or(0.0, |r| r.gold))),
+            ("points", Fact::Num(self.points as f32)),
+            ("age", Fact::Num(self.age() as f32)),
+            ("army", Fact::Num(self.army() as f32)),
+            ("towers", Fact::Num(self.towers.len() as f32)),
+            ("hero_level", Fact::Num(self.hero_level as f32)),
+            ("diamonds_spent_on", Fact::Num(self.perks.0.iter().sum::<u32>() as f32)),
+            ("speed", Fact::Num(self.speed)),
+        ];
+        facts.extend_from_slice(more);
+        std::mem::take(&mut self.notes).json(&facts)
     }
 
     // ---- Saving ----

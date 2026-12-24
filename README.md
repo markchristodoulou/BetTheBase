@@ -95,6 +95,7 @@ and the casino either beside the battle or as a pop-up: a room of its own with a
 - `src/slots.rs`: slot machine odds and prizes.
 - `src/sim.rs`: the rules that tie it together: battle, gold, bets, saving. `src/tests.rs` checks them.
 - `src/cards.rs`: blackjack, baccarat and roulette.
+- `src/stats.rs`: counts what players do in a round. The page on github.io sends it to PostHog, without anything about who plays, and the home page has a switch for it. See the end of `web/index.html`.
 - `src/map.rs`: the path and where towers may stand.
 - `src/art.rs`: the pictures, drawn in code.
 - `src/audio.rs`: the sounds, made in code.
