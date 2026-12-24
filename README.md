@@ -4,7 +4,7 @@ A war game with a winding path, towers and a casino in your base.
 It mixes Age of War, Bloons Tower Defense, slots, blackjack, baccarat and roulette.
 There are six ages: Stone, Bronze, Middle Ages, Civil War, Modern warfare and Space.
 Points spent in the tech tree add up to the next age, which brings a new castle, a better casino and new forms to learn.
-The Space Age comes at about round 90, and 100 rounds take a little over an hour.
+The Space Age comes at about round 90, and 100 rounds take about an hour and a quarter.
 Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop, and gold on upgrades for each single tower.
 When a wave is beaten, the troops that are left storm the enemy base. Taking it pays 25% more, and Z calls them back.
 The enemy castle grows stronger every round: archers from the start, a cannon from round 12 and boiling oil from round 25.

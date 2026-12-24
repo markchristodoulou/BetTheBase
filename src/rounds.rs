@@ -6,7 +6,7 @@ use crate::units::{base_cost, class, Class, Kind, CLASSES, ENEMIES};
 pub fn power(r: u32) -> f32 {
     GROWTH.powi(r as i32 - 1)
 }
-const GROWTH: f32 = 1.029;
+const GROWTH: f32 = 1.032;
 /// Gold for a kill compared with round 1.
 pub fn wealth(r: u32) -> f32 {
     1.016f32.powi(r as i32 - 1)
@@ -127,14 +127,14 @@ pub fn gap(r: u32, count: usize) -> f32 {
 }
 
 /// All gold from rounds, kills and mints is multiplied by this.
-pub const INCOME: f32 = 0.9;
+pub const INCOME: f32 = 1.0;
 /// Tech points for clearing round `r`. Boss rounds pay more.
 pub fn points(r: u32) -> u32 {
     if r % 10 == 0 { 3 } else { 1 }
 }
 /// Gold for clearing round `r`. Together with the bounties this is all there is, apart from the casino.
 pub fn purse(r: u32) -> f32 {
-    (INCOME * (34.0 + r as f32) * wealth(r)).round()
+    (INCOME * (55.0 + r as f32) * wealth(r)).round()
 }
 
 #[cfg(test)]
