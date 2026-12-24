@@ -92,6 +92,22 @@ fn the_battle_waits_between_rounds_but_the_casino_does_not() {
 }
 
 #[test]
+fn the_casino_can_run_while_the_battle_stands_still() {
+    let mut g = Game::new(9);
+    g.gold = 500.0;
+    g.start_round();
+    run(&mut g, 2.0);
+    let (time, x) = (g.time, g.units[0].x);
+    assert!(g.start_hand(Rules::Roulette(Spot::Red)));
+    for _ in 0..600 {
+        g.casino_step();
+    }
+    assert!(!g.betting() && g.time == time && g.units[0].x == x);
+    g.step();
+    assert!(g.time > time);
+}
+
+#[test]
 fn both_ways_to_win_a_round() {
     let mut g = Game::new(4);
     g.start_round();

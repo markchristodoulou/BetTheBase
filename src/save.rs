@@ -6,6 +6,7 @@ pub enum Slot {
     Best,
     /// Diamonds and what they bought.
     Vault,
+    Settings,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -47,7 +48,7 @@ mod store {
         let home = env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-        Some(home.join("bet-the-base").join(["run.txt", "best.txt", "vault.txt"][slot as usize]))
+        Some(home.join("bet-the-base").join(["run.txt", "best.txt", "vault.txt", "settings.txt"][slot as usize]))
     }
     pub fn put(slot: super::Slot, text: &str) {
         // Not being able to save must never stop the game.

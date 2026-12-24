@@ -24,7 +24,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-actio
   // The game clears this message once its first frame is on screen.
   miniquad_add_plugin({ name: 'page', version: 1, register_plugin: imports => { imports.env.page_full = () => document.fullscreenElement ? 2 : document.fullscreenEnabled ? 1 : 0; }, on_init: () => requestAnimationFrame(() => { msg.style.display = 'none'; canvas.focus(); }) });
   // Saved games. Storage can be blocked, so this falls back to remembering until the page closes.
-  const kept = {}, name = slot => 'bet-the-base-' + ['run', 'best', 'vault'][slot];
+  const kept = {}, name = slot => 'bet-the-base-' + ['run', 'best', 'vault', 'settings'][slot];
   const read = slot => { try { return localStorage.getItem(name(slot)) || ''; } catch { return kept[slot] || ''; } };
   miniquad_add_plugin({ name: 'save', version: 1, on_init: () => {}, register_plugin: imports => {
     imports.env.save_put = (slot, ptr, len) => {

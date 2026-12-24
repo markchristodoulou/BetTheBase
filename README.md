@@ -58,7 +58,12 @@ Click a tower to upgrade that one or sell it.
 - C: change casino game. Space: spin or deal. O: odds.
 - Bet: drag the bar, use the mouse wheel on it, or press the arrow keys (left and right 1 gold, up and down 10). B: all in.
 - Blackjack: H hit, S stand, D double, V split a pair (up to three hands). Baccarat and roulette: A changes what you bet on.
-- P: pause. M: mute. F11: full screen on or off.
+- P: pause. M: mute everything. F11: full screen on or off.
+
+## Settings
+
+On the home page and in the pause menu: separate switches for fighting and gambling sounds, rounds that start by themselves,
+and the casino either beside the battle or as a pop-up that stops the battle until you leave it.
 
 ## Where things are
 
@@ -75,7 +80,7 @@ Click a tower to upgrade that one or sell it.
 - `src/audio.rs`: the sounds, made in code.
 - `src/main.rs`: window, battle screen, casino and effects. `src/pages.rs`: home page, tech tree and other pages.
 - `.github/workflows/pages.yml`: tests the game and publishes the browser version on every push.
-- `src/save.rs`: keeps your run, best round and diamonds (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).
+- `src/save.rs`: keeps your run, best round, diamonds and settings (in `%APPDATA%\bet-the-base` on Windows, in the browser's own storage on the web).
 
 The font is Lilita One, under the SIL Open Font License (see `assets/LilitaOne-OFL.txt`).
 `web/mq_js_bundle.js` comes from macroquad (MIT or Apache-2.0).

@@ -16,7 +16,7 @@ fn halves(line: &str) -> [&str; 2] {
 impl App {
     /// Home draws its own scenery instead of the battle, also behind the sheets opened from it.
     pub fn on_home(&self) -> bool {
-        let sheet = matches!(self.screen, Screen::Help | Screen::Enemies | Screen::Vault);
+        let sheet = matches!(self.screen, Screen::Help | Screen::Enemies | Screen::Vault | Screen::Settings);
         self.screen == Screen::Home || (sheet && self.behind == Screen::Home)
     }
 
@@ -90,6 +90,7 @@ impl App {
             Screen::Help => self.draw_help(),
             Screen::Enemies => self.draw_enemies(),
             Screen::Vault => self.draw_vault(),
+            Screen::Settings => self.draw_settings(),
             _ => {}
         }
     }
@@ -97,7 +98,6 @@ impl App {
     fn home_menu(&mut self) {
         let run = self.saved_game().map(|g| g.round);
         let sure = self.sure && run.is_some();
-        let sound = if self.audio.on { "Sound: on" } else { "Sound: off" };
         let full = save::full_screen(self.full);
         let screen = if full == Some(true) { "Full screen: on" } else { "Full screen: off" };
         let mut y = 206.0;
@@ -118,7 +118,7 @@ impl App {
         y += 90.0;
         let gems = format!("Diamond upgrades: {}", self.vault.gems);
         let new = if sure { "Sure? This ends your run" } else { "New game" };
-        let rows: Vec<(&str, usize)> = [(new, 0), (&gems, 6), ("How to play", 1), ("Enemies", 2), (sound, 3), (screen, 4), ("Quit", 5)]
+        let rows: Vec<(&str, usize)> = [(new, 0), (&gems, 6), ("How to play", 1), ("Enemies", 2), ("Settings", 3), (screen, 4), ("Quit", 5)]
             .into_iter()
             .filter(|r| match r.1 {
                 0 => run.is_some(),
@@ -141,7 +141,7 @@ impl App {
                     4 => self.fill(),
                     6 => self.show(Screen::Vault),
                     5 => std::process::exit(0),
-                    _ => self.audio.on = !self.audio.on,
+                    _ => self.show(Screen::Settings),
                 }
             }
         }
@@ -616,12 +616,55 @@ impl App {
         self.back_button(y);
     }
 
+    pub fn draw_settings(&mut self) {
+        self.shade(0.55);
+        let (x, y) = self.sheet(800.0, 650.0);
+        self.text("Settings", W / 2.0, y + 74.0, 46.0, rgb(0xa92a2c), 0.5);
+        let full = save::full_screen(self.full);
+        // Name, explanation, the two choices, and which one is on
+        let rows = [
+            ("Fighting sounds", "Hits, shots, coins from kills and new rounds", ["Off", "On"], self.audio.battle),
+            ("Gambling sounds", "Reels, cards, the ball, wins and losses", ["Off", "On"], self.audio.casino),
+            ("Casino", if self.popup { "Opens over the battle, which stops until you leave" } else { "Stays beside the battle, which slows during a bet" }, ["Beside", "Pop-up"], self.popup),
+            ("Next round", if self.auto { "Starts by itself after a few seconds" } else { "Waits until you start it" }, ["I start", "Auto"], self.auto),
+            ("Full screen", "F11 does the same", ["Off", "On"], full == Some(true)),
+        ];
+        for (i, (name, about, choices, on)) in rows.into_iter().enumerate() {
+            if i == 4 && full.is_none() {
+                continue;
+            }
+            let ly = y + 108.0 + i as f32 * 90.0;
+            rrect(x + 40.0, ly, 720.0, 78.0, 13.0, rgb(0xf0d6a2));
+            self.text(name, x + 62.0, ly + 33.0, 26.0, rgb(0xa92a2c), 0.0);
+            self.text(about, x + 62.0, ly + 59.0, 17.0, INK, 0.0);
+            for (n, label) in choices.iter().enumerate() {
+                let r = Rect::new(x + 520.0 + n as f32 * 112.0, ly + 17.0, 108.0, 42.0);
+                let mine = on == (n == 1);
+                let hot = !mine && self.over(r);
+                rrect(r.x - 2.5, r.y - 2.5, r.w + 5.0, r.h + 5.0, 12.0, INK);
+                rrect(r.x, r.y, r.w, r.h, 10.0, if mine { rgb(0x2f8f6b) } else if hot { WHITE } else { CREAM });
+                self.text(label, r.x + r.w / 2.0, r.y + 28.0, 20.0, if mine { CREAM } else { INK }, 0.5);
+                if hot && self.click {
+                    self.click = false;
+                    match i {
+                        0 => self.audio.battle = !on,
+                        1 => self.audio.casino = !on,
+                        2 => self.popup = !on,
+                        3 => self.switch_auto(),
+                        _ => self.fill(),
+                    }
+                    self.keep_settings();
+                }
+            }
+        }
+        self.back_button(y);
+    }
+
     pub fn draw_paused(&mut self) {
         self.shade(0.5);
         let (_, y) = self.sheet(480.0, 470.0);
         self.text("Paused", W / 2.0, y + 82.0, 54.0, rgb(0xa92a2c), 0.5);
-        let sound = if self.audio.on { "Sound: on" } else { "Sound: off" };
-        for (i, label) in ["Keep playing", "How to play", sound, "Home page"].iter().enumerate() {
+        for (i, label) in ["Keep playing", "How to play", "Settings", "Home page"].iter().enumerate() {
             let r = Rect::new(W / 2.0 - 150.0, y + 108.0 + i as f32 * 72.0, 300.0, 54.0);
             let (hit, lift) = self.button(r, [RED, CREAM, CREAM, BRASS][i], true);
             self.text(label, W / 2.0, r.y + 36.0 + lift, 28.0, if i == 0 { CREAM } else { INK }, 0.5);
@@ -630,7 +673,7 @@ impl App {
                 match i {
                     0 => self.screen = Screen::Play,
                     1 => self.show(Screen::Help),
-                    2 => self.audio.on = !self.audio.on,
+                    2 => self.show(Screen::Settings),
                     _ => self.go_home(),
                 }
             }

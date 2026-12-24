@@ -154,6 +154,7 @@ enum Screen {
     Age,
     /// Diamonds and permanent upgrades.
     Vault,
+    Settings,
 }
 
 /// Seconds between rounds when they start by themselves.
@@ -178,6 +179,9 @@ struct App {
     /// Rounds start by themselves, and how long this break has lasted.
     auto: bool,
     rested: f32,
+    /// The casino is a pop-up that stops the battle, and whether it is open now.
+    popup: bool,
+    gambling: bool,
     /// The run as it was last saved. Empty when there is none.
     saved: String,
     /// Seconds until the next look at whether something needs saving.
@@ -290,6 +294,7 @@ impl App {
         self.sure = false;
         self.owed = 0.0;
         self.rested = 0.0;
+        self.gambling = false;
         self.over = 0.0;
         self.hurt = [0.0; 2];
         self.banner = (String::new(), 9.0);
@@ -435,14 +440,14 @@ impl App {
                     self.board = ("Spinning...".into(), 0.0, 0);
                     self.tick_at = 0.0;
                 }
-                Event::ReelStop => self.audio.play(&self.audio.stop, 0.6),
+                Event::ReelStop => self.audio.play_casino(&self.audio.stop, 0.6),
                 Event::Heal { x } => {
                     let p = place(x) - vec2(0.0, 58.0);
                     self.floaters.push(Floater { at: p, text: "+".into(), life: 0.6, c: rgb(0x7df0a8) });
                 }
                 Event::Refund(gold) => {
                     self.banner = (format!("Insurance paid back {} gold", num(gold)), 0.0);
-                    self.audio.play(&self.audio.coin, 0.5);
+                    self.audio.play_casino(&self.audio.coin, 0.5);
                 }
                 Event::RoundStart => {
                     let round = self.game.round;
@@ -488,7 +493,7 @@ impl App {
                     self.health[0] = self.game.bases[0].hp;
                 }
                 Event::Won { outcome, bet, age } => self.show_win(outcome, bet, age),
-                Event::Card => self.audio.play(&self.audio.card, 0.6),
+                Event::Card => self.audio.play_casino(&self.audio.card, 0.6),
                 Event::HandOver => self.show_hand(),
             }
         }
@@ -505,7 +510,7 @@ impl App {
             0 => &self.audio.lose,
             _ => &self.audio.doom,
         };
-        self.audio.play(s, if mood == 0 { 0.2 } else { 0.5 });
+        self.audio.play_casino(s, if mood == 0 { 0.2 } else { 0.5 });
         if gold > 0.0 {
             let n = if o == Outcome::Jackpot { 70 } else { 14 };
             self.burst(884.0, 530.0, n, GOLD, 620.0, true);
@@ -566,7 +571,7 @@ impl App {
             0 => &self.audio.coin,
             _ => &self.audio.lose,
         };
-        self.audio.play(s, if mood > 0 { 0.5 } else { 0.25 });
+        self.audio.play_casino(s, if mood > 0 { 0.5 } else { 0.25 });
         if net > 0.0 {
             self.burst(884.0, 540.0, if big { 60 } else { 22 }, GOLD, 620.0, true);
         }
@@ -687,7 +692,9 @@ impl App {
             self.fill();
         }
         if is_key_pressed(M) {
-            self.audio.on = !self.audio.on;
+            let on = !(self.audio.battle || self.audio.casino);
+            (self.audio.battle, self.audio.casino) = (on, on);
+            self.keep_settings();
         }
         match self.screen {
             Screen::Home => {
@@ -698,7 +705,7 @@ impl App {
                     }
                 }
             }
-            Screen::Odds | Screen::Vault | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
+            Screen::Odds | Screen::Settings | Screen::Vault | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
                 let again = [(O, Screen::Odds), (T, Screen::Tech), (Enter, Screen::Age)].iter().any(|(k, s)| is_key_pressed(*k) && self.screen == *s);
                 if self.screen == Screen::Tech {
                     for (i, k) in [Key1, Key2, Key3, Key4, Key5].into_iter().enumerate().take(tech::PAGES.len()) {
@@ -721,6 +728,9 @@ impl App {
                     self.new_game();
                 }
             }
+            Screen::Play if self.gambling && [Escape, Enter, P].into_iter().any(is_key_pressed) => self.visit(false),
+            Screen::Play if self.popup && !self.gambling && [C, Space].into_iter().any(is_key_pressed) => self.visit(true),
+            Screen::Play if self.gambling => self.casino_keys(),
             Screen::Play => {
                 let keys = [Key1, Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9];
                 for (key, kind) in keys.into_iter().zip(SQUADS.concat()) {
@@ -747,51 +757,13 @@ impl App {
                 if is_key_pressed(Enter) && self.game.phase == Phase::Break {
                     self.start_round();
                 }
-                if is_key_pressed(Space) {
-                    self.bet();
-                }
                 if is_key_pressed(Backspace) && !self.game.queue.is_empty() {
                     self.cancel(self.game.queue.len() - 1);
                 }
                 if is_key_pressed(X) {
                     self.game.use_power();
                 }
-                if is_key_pressed(V) {
-                    self.game.split();
-                }
-                if is_key_pressed(H) {
-                    self.game.hit();
-                }
-                if is_key_pressed(S) {
-                    self.game.stand();
-                }
-                if is_key_pressed(D) {
-                    self.game.double();
-                }
-                if is_key_pressed(C) {
-                    self.open(PARLORS[(self.parlor as usize + 1) % PARLORS.len()].0);
-                }
-                if is_key_pressed(A) && self.parlor == Parlor::Baccarat && !self.game.betting() {
-                    self.pick = PICKS[(self.pick as usize + 1) % 3];
-                }
-                if is_key_pressed(A) && self.parlor == Parlor::Roulette && !self.game.betting() {
-                    let i = SPOTS.iter().position(|s| *s == self.spot).unwrap_or(0);
-                    self.spot = SPOTS[(i + 1) % SPOTS.len()];
-                }
-                for (key, by) in [(Left, -1.0), (Right, 1.0), (Down, -10.0), (Up, 10.0)] {
-                    // One step per press, then a steady run while held.
-                    if is_key_pressed(key) || (is_key_down(key) && self.held > 0.4) {
-                        self.nudge(by);
-                    }
-                }
-                let held = [Left, Right, Down, Up].iter().any(|k| is_key_down(*k));
-                self.held = if held { self.held + get_frame_time() } else { 0.0 };
-                if is_key_pressed(B) && !self.game.betting() {
-                    self.game.all_in = !self.game.all_in;
-                }
-                if is_key_pressed(O) {
-                    self.show(Screen::Odds);
-                }
+                self.casino_keys();
                 if is_key_pressed(Escape) && (self.placing.is_some() || self.chosen.is_some()) {
                     self.placing = None;
                     self.chosen = None;
@@ -799,6 +771,50 @@ impl App {
                     self.screen = Screen::Paused;
                 }
             }
+        }
+    }
+
+    /// Keys for the games in the casino.
+    fn casino_keys(&mut self) {
+        use KeyCode::*;
+        if is_key_pressed(Space) {
+            self.bet();
+        }
+        if is_key_pressed(V) {
+            self.game.split();
+        }
+        if is_key_pressed(H) {
+            self.game.hit();
+        }
+        if is_key_pressed(S) {
+            self.game.stand();
+        }
+        if is_key_pressed(D) {
+            self.game.double();
+        }
+        if is_key_pressed(C) {
+            self.open(PARLORS[(self.parlor as usize + 1) % PARLORS.len()].0);
+        }
+        if is_key_pressed(A) && self.parlor == Parlor::Baccarat && !self.game.betting() {
+            self.pick = PICKS[(self.pick as usize + 1) % 3];
+        }
+        if is_key_pressed(A) && self.parlor == Parlor::Roulette && !self.game.betting() {
+            let i = SPOTS.iter().position(|s| *s == self.spot).unwrap_or(0);
+            self.spot = SPOTS[(i + 1) % SPOTS.len()];
+        }
+        for (key, by) in [(Left, -1.0), (Right, 1.0), (Down, -10.0), (Up, 10.0)] {
+            // One step per press, then a steady run while held.
+            if is_key_pressed(key) || (is_key_down(key) && self.held > 0.4) {
+                self.nudge(by);
+            }
+        }
+        let held = [Left, Right, Down, Up].iter().any(|k| is_key_down(*k));
+        self.held = if held { self.held + get_frame_time() } else { 0.0 };
+        if is_key_pressed(B) && !self.game.betting() {
+            self.game.all_in = !self.game.all_in;
+        }
+        if is_key_pressed(O) {
+            self.show(Screen::Odds);
         }
     }
 
@@ -817,6 +833,34 @@ impl App {
     fn switch_auto(&mut self) {
         self.auto = !self.auto;
         self.rested = 0.0;
+        self.keep_settings();
+    }
+    fn keep_settings(&self) {
+        let all = [("battle", self.audio.battle), ("casino", self.audio.casino), ("popup", self.popup), ("auto", self.auto)];
+        save::put(save::Slot::Settings, &all.map(|(name, on)| format!("{name} {}", on as u8)).join("\n"));
+    }
+    /// Reads what `keep_settings` wrote. Whatever is missing stays as it is.
+    fn load_settings(&mut self) {
+        let text = save::get(save::Slot::Settings).unwrap_or_default();
+        for (name, value) in text.lines().filter_map(|l| l.split_once(' ')) {
+            let on = value.trim() == "1";
+            match name {
+                "battle" => self.audio.battle = on,
+                "casino" => self.audio.casino = on,
+                "popup" => self.popup = on,
+                "auto" => self.auto = on,
+                _ => {}
+            }
+        }
+    }
+    /// Opens the pop-up casino, or leaves it. A bet has to end first.
+    fn visit(&mut self, inside: bool) {
+        if !self.game.betting() {
+            self.gambling = inside && self.popup;
+            self.placing = None;
+            self.chosen = None;
+            self.dragging = false;
+        }
     }
     fn faster(&mut self) {
         self.game.speed = self.game.speed % 3.0 + 1.0;
@@ -830,7 +874,7 @@ impl App {
             self.owed += dt * SPEED;
             while self.owed >= STEP {
                 self.owed -= STEP;
-                self.game.step();
+                if self.gambling { self.game.casino_step() } else { self.game.step() }
                 self.react();
             }
             if self.game.phase == Phase::Over {
@@ -843,7 +887,7 @@ impl App {
             }
             // With auto on, the next round waits just long enough to look around, and for whoever is busy placing or betting.
             let busy = self.placing.is_some() || self.chosen.is_some() || self.dragging || self.game.betting();
-            if self.auto && self.game.phase == Phase::Break && !busy {
+            if self.auto && self.game.phase == Phase::Break && !busy && !self.gambling {
                 self.rested += dt;
                 if self.rested > AUTO_WAIT {
                     self.start_round();
@@ -874,14 +918,14 @@ impl App {
                 // The ball clicks past the pockets, slower and slower.
                 if t.clock >= self.tick_at {
                     self.tick_at = t.clock + 0.06 + 0.22 * (t.clock / ROLL).powi(2);
-                    self.audio.play(&self.audio.tick, 0.16);
+                    self.audio.play_casino(&self.audio.tick, 0.16);
                 }
             }
             if let Some(s) = &self.game.spin {
                 self.reels = s.reels;
                 if s.t >= self.tick_at && s.t < s.stops[2] {
                     self.tick_at = s.t + 0.09;
-                    self.audio.play(&self.audio.tick, 0.14);
+                    self.audio.play_casino(&self.audio.tick, 0.14);
                 }
             }
         }
@@ -1397,11 +1441,64 @@ impl App {
         self.fit = f.shrunk(CASINO, W - 14.0, f.r - 14.0);
         self.mouse = self.fit.mouse();
         set_camera(&self.fit.camera(Vec2::ZERO));
-        self.draw_machine();
-        self.draw_sparks(true);
+        if self.popup {
+            self.draw_door();
+        } else {
+            self.draw_machine();
+            self.draw_sparks(true);
+        }
         self.fit = f;
         self.mouse = mouse;
         set_camera(&self.fit.camera(Vec2::ZERO));
+    }
+
+    /// What stands in the corner while the casino is a pop-up.
+    fn draw_door(&mut self) {
+        let (x, top) = (704.0, 398.0);
+        let (frame, inside, name) = CASINOS[self.game.age()];
+        rrect(x - 4.0, top - 4.0, 564.0, 318.0, 26.0, INK);
+        rrect(x, top, 556.0, 310.0, 22.0, rgb(frame));
+        rrect(x + 18.0, top + 18.0, 520.0, 274.0, 14.0, rgb(inside));
+        bulbs(x + 9.0, top + 9.0, 538.0, 292.0, 25.0, self.clock, false);
+        let mid = x + 278.0;
+        self.text(name, mid, top + 74.0, 40.0, rgb(0xffd666), 0.5);
+        for (i, s) in [Sym::Coin, Sym::Beast, Sym::Coin].into_iter().enumerate() {
+            symbol(s, mid + (i as f32 - 1.0) * 92.0, top + 124.0, 0.8, self.game.age());
+        }
+        let r = Rect::new(mid - 190.0, top + 176.0, 380.0, 62.0);
+        let (hit, lift) = self.button(r, RED, true);
+        self.text("Open the casino (C)", mid, r.y + 41.0 + lift, 31.0, CREAM, 0.5);
+        self.text("The battle waits while you gamble.", mid, top + 272.0, 20.0, CREAM, 0.5);
+        if hit && self.screen == Screen::Play {
+            self.click = false;
+            self.visit(true);
+        }
+    }
+    /// The casino in the middle of the window, over a battle that stands still.
+    fn draw_popup(&mut self) {
+        self.shade(0.62);
+        let (f, mouse, s) = (self.fit, self.mouse, 1.55);
+        // The middle of the machine lands in the middle of the window.
+        let (w, h) = ((f.r - f.l) / s, (f.b - f.t) / s);
+        let (l, t) = (982.0 - w / 2.0, 570.0 - h / 2.0);
+        self.fit = Fit { k: f.k * s, l, r: l + w, t, b: t + h };
+        self.mouse = self.fit.mouse();
+        set_camera(&self.fit.camera(Vec2::ZERO));
+        self.draw_machine();
+        let gold = format!("{} gold", num(self.game.gold.floor()));
+        coin(712.0, 378.0, 11.0);
+        self.loud(&gold, 730.0, 386.0, 25.0, rgb(0xffd666), 0.0);
+        self.loud("The battle is waiting", 1256.0, 384.0, 18.0, CREAM, 1.0);
+        let r = Rect::new(982.0 - 130.0, 722.0, 260.0, 36.0);
+        let (hit, lift) = self.button(r, CREAM, !self.game.betting());
+        self.text("Back to the battle (Esc)", 982.0, r.y + 24.0 + lift, 19.0, INK, 0.5);
+        self.draw_sparks(true);
+        (self.fit, self.mouse) = (f, mouse);
+        set_camera(&self.fit.camera(Vec2::ZERO));
+        if hit && self.screen == Screen::Play {
+            self.click = false;
+            self.visit(false);
+        }
     }
 
     /// Where the cards start and end: from the edge of the window to the casino.
@@ -1439,7 +1536,8 @@ impl App {
             if i == 0 {
                 let label = name(kind, age);
                 let (x, w) = (r.x + 36.0, r.w - 41.0);
-                self.text(label.split(' ').next_back().unwrap_or(label), x, r.y + 18.0, if label.len() > 9 { 11.0 } else { 12.5 }, INK, 0.0);
+                let word = label.split(' ').next_back().unwrap_or(label);
+                self.text(word, x, r.y + 18.0, if word.len() > 8 { 10.0 } else if word.len() > 7 { 11.0 } else { 12.5 }, INK, 0.0);
                 rrect(x, r.y + 24.0, w, 8.0, 4.0, rgb(0xcbb48f));
                 rrect(x, r.y + 24.0, (w * g.trained()).max(8.0), 8.0, 4.0, rgb(0x2f8f6b));
             }
@@ -2166,7 +2264,7 @@ impl App {
         self.draw_battle();
         set_camera(&self.fit.camera(Vec2::ZERO));
         // Clicks on a sheet must not reach the buttons under it.
-        let live = self.screen == Screen::Play && self.game.phase != Phase::Over;
+        let live = self.screen == Screen::Play && self.game.phase != Phase::Over && !self.gambling;
         let click = self.click;
         self.click = click && live;
         self.draw_sparks(false);
@@ -2178,6 +2276,9 @@ impl App {
             self.map_clicks();
         }
         self.click = click && !live;
+        if self.gambling {
+            self.draw_popup();
+        }
         match self.screen {
             Screen::Home => {}
             Screen::Tech => self.draw_tech(),
@@ -2187,6 +2288,7 @@ impl App {
             Screen::Odds => self.draw_odds(),
             Screen::Age => self.draw_age(),
             Screen::Vault => self.draw_vault(),
+            Screen::Settings => self.draw_settings(),
             Screen::Play if self.game.phase == Phase::Over => self.draw_end(),
             Screen::Play => {}
         }
@@ -2286,6 +2388,8 @@ async fn main() {
         vault: save::get(save::Slot::Vault).and_then(|v| Vault::load(&v)).unwrap_or_default(),
         auto: false,
         rested: 0.0,
+        popup: false,
+        gambling: false,
         saved: save::get(save::Slot::Run).unwrap_or_default(),
         save_in: 0.0,
         tech_page: 0,
@@ -2326,6 +2430,7 @@ async fn main() {
         }
         save::put(save::Slot::Vault, &app.vault.save());
     }
+    app.load_settings();
     loop {
         app.frame();
         next_frame().await;

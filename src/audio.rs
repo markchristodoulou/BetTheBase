@@ -61,7 +61,9 @@ fn noise(secs: f32, soft: f32, fall: f32, thump: f32) -> Vec<u8> {
 }
 
 pub struct Audio {
-    pub on: bool,
+    /// Fighting, building and everything else outside the casino.
+    pub battle: bool,
+    pub casino: bool,
     pub tick: Option<Sound>,
     pub stop: Option<Sound>,
     pub card: Option<Sound>,
@@ -83,7 +85,8 @@ impl Audio {
             load_sound_from_bytes(&b).await.ok()
         }
         Audio {
-            on: true,
+            battle: true,
+            casino: true,
             tick: l(notes(&[1400.0], 0.0, 0.04)).await,
             stop: l(noise(0.12, 0.5, 35.0, 180.0)).await,
             card: l(noise(0.08, 0.9, 50.0, 0.0)).await,
@@ -106,7 +109,14 @@ impl Audio {
     }
 
     pub fn play(&self, s: &Option<Sound>, volume: f32) {
-        if let (true, Some(s)) = (self.on, s) {
+        Audio::start(self.battle, s, volume);
+    }
+    /// For sounds of the games in the casino, which have a switch of their own.
+    pub fn play_casino(&self, s: &Option<Sound>, volume: f32) {
+        Audio::start(self.casino, s, volume);
+    }
+    fn start(on: bool, s: &Option<Sound>, volume: f32) {
+        if let (true, Some(s)) = (on, s) {
             play_sound(s, PlaySoundParams { looped: false, volume });
         }
     }

@@ -1001,13 +1001,19 @@ impl Game {
 
     // ---- The clock ----
 
+    /// Only the casino moves on. For playing while everything else stands still.
+    pub fn casino_step(&mut self) {
+        if self.phase != Phase::Over {
+            self.spin_step();
+            self.table_step();
+        }
+    }
     pub fn step(&mut self) {
         if self.phase == Phase::Over {
             return;
         }
         // The casino runs on real time. The battle runs slower, and slower still during a bet.
-        self.spin_step();
-        self.table_step();
+        self.casino_step();
         if self.phase != Phase::Battle {
             self.dt = STEP * PACE_BREAK;
             self.train();
