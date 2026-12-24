@@ -48,14 +48,6 @@ const BOMB: f32 = 40.0;
 const RAM: f32 = 5.0;
 /// Each tower you already own makes the next one this much dearer.
 const TOWER_MARKUP: f32 = 0.12;
-/// Where the enemy builds, from which round.
-const ENEMY_TOWERS: [(u32, TowerKind, (f32, f32)); 4] = [
-    (4, TowerKind::Spear, (920.0, 200.0)),
-    (8, TowerKind::Tar, (905.0, 262.0)),
-    (12, TowerKind::Boulder, (962.0, 290.0)),
-    (17, TowerKind::Spear, (966.0, 235.0)),
-];
-
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Side {
     Player,
@@ -73,16 +65,73 @@ impl Side {
     }
 }
 
+/// What can be bought for a single tower.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Track {
+    /// Its next form, up to the age the player is in.
+    Form,
+    Power,
+    /// What its kind is good at: speed, blast or fire.
+    Skill,
+    Reach,
+}
+pub const TRACKS: [Track; 4] = [Track::Form, Track::Power, Track::Skill, Track::Reach];
+impl Track {
+    /// What the first level adds to the worth of a tower, and the most levels.
+    fn price(self) -> (f32, u32) {
+        match self {
+            Track::Form => (0.0, AGES as u32 - 1),
+            Track::Power => (0.3, 10),
+            Track::Skill => (0.3, 5),
+            Track::Reach => (0.25, 5),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Tower {
-    pub side: Side,
     pub kind: TowerKind,
-    pub level: usize,
+    /// Levels of each of `TRACKS`.
+    pub ups: [u32; 4],
     pub at: (f32, f32),
     pub cooldown: f32,
     /// Which way it last fired.
     pub dir: f32,
     /// Gold sunk into it, for selling.
     pub spent: f32,
+}
+impl Tower {
+    fn new(kind: TowerKind, at: (f32, f32), spent: f32) -> Tower {
+        Tower { kind, ups: [0; 4], at, cooldown: 0.5, dir: if at.0 < map::MIDDLE { 1.0 } else { -1.0 }, spent }
+    }
+    /// The age it looks like.
+    pub fn form(&self) -> usize {
+        self.ups[0] as usize
+    }
+    /// What it hits for and how far, with all its upgrades.
+    pub fn stats(&self) -> TowerStats {
+        let s = tower_stats(self.kind, self.form());
+        let [_, power, skill, reach] = self.ups.map(|n| n as f32);
+        let mut out = TowerStats {
+            dmg: s.dmg * (1.0 + if self.kind == TowerKind::Tar { 0.3 } else { 0.2 } * power),
+            range: s.range * (1.0 + 0.08 * reach),
+            ..s
+        };
+        match self.kind {
+            TowerKind::Spear => out.every /= 1.0 + 0.12 * skill,
+            TowerKind::Tar => out.burn = 0.01 * skill,
+            _ => out.splash *= 1.0 + 0.2 * skill,
+        }
+        out
+    }
+    /// What it is worth. An upgrade costs the difference it makes, so the order of buying does not matter.
+    fn worth(&self) -> f32 {
+        let extra = |t: Track| {
+            let n = self.ups[t as usize] as f32;
+            t.price().0 * (n + 0.2 * n * (n - 1.0))
+        };
+        tower_stats(self.kind, self.form()).cost * (1.0 + TRACKS.into_iter().map(extra).sum::<f32>())
+    }
 }
 
 pub struct Unit {
@@ -101,8 +150,8 @@ pub struct Unit {
     pub speed: f32,
     /// Seconds of tar left on its feet.
     pub slow: f32,
-    /// Struck by the player's tar, which may burn.
-    tarred: bool,
+    /// Share of its health it loses each second while slowed.
+    burn: f32,
     pub cooldown: f32,
     /// Counts down from 1 after each attack, for the swing animation.
     pub swing: f32,
@@ -133,6 +182,7 @@ pub struct Shot {
     /// Also hurts everything this close to the target.
     pub splash: f32,
     pub slow: f32,
+    pub burn: f32,
     pub hits_air: bool,
     /// Arrows and spears, which shields stop half of.
     pub light: bool,
@@ -245,8 +295,8 @@ pub struct Game {
     wave_size: usize,
     wave_next: f32,
     pub report: Option<Report>,
-    /// Loaded from before the map changed, with towers paid back.
-    pub moved: bool,
+    /// What came back when an older save was loaded: gold for towers in the way, points for tower techs.
+    pub refund: (f32, u32),
     pub spin: Option<Spin>,
     /// The last card hand. It stays here after it ends so it can be shown.
     pub table: Option<Table>,
@@ -293,7 +343,7 @@ impl Game {
             wave_size: 0,
             wave_next: 0.0,
             report: None,
-            moved: false,
+            refund: (0.0, 0),
             spin: None,
             table: None,
             speed: 1.0,
@@ -322,9 +372,6 @@ impl Game {
     /// Which form this troop of the player's has reached.
     pub fn troop_age(&self, kind: Kind) -> usize {
         self.techs.level(tech::troop(kind)[0]) as usize
-    }
-    pub fn tower_age(&self, kind: TowerKind) -> usize {
-        self.techs.level(tech::tower(kind)[0]) as usize
     }
     /// The age the player is in. The castle, the casino and the land follow it, and no troop or tower can get ahead of it.
     pub fn age(&self) -> usize {
@@ -359,15 +406,6 @@ impl Game {
         self.wave_size = self.wave.len();
         self.bases[1].max_hp = rounds::gate(self.round);
         self.bases[1].hp = self.bases[1].max_hp;
-        let look = rounds::look(self.round);
-        let level = |t: &mut Tower| t.level = look;
-        self.towers.iter_mut().filter(|t| t.side == Side::Enemy).for_each(level);
-        let built = self.towers.iter().filter(|t| t.side == Side::Enemy).count();
-        for (from, kind, at) in ENEMY_TOWERS.into_iter().skip(built) {
-            if self.round >= from {
-                self.towers.push(Tower { side: Side::Enemy, kind, level: look, at, cooldown: 0.0, dir: -1.0, spent: 0.0 });
-            }
-        }
     }
 
     pub fn start_round(&mut self) -> bool {
@@ -529,29 +567,15 @@ impl Game {
         stats(kind, 0).train * 0.85f32.powf(self.tech(Tech::Drills))
     }
 
-    /// A player tower with every tech applied.
-    pub fn my_tower(&self, kind: TowerKind, level: usize) -> TowerStats {
-        let s = tower_stats(kind, level);
-        TowerStats {
-            dmg: s.dmg * (1.0 + if kind == TowerKind::Tar { 0.3 } else { 0.2 } * self.tech(tech::tower(kind)[1])),
-            every: s.every / if kind == TowerKind::Spear { 1.0 + 0.12 * self.tech(Tech::QuickHands) } else { 1.0 },
-            splash: s.splash
-                * match kind {
-                    TowerKind::Boulder => 1.0 + 0.2 * self.tech(Tech::BigBlast),
-                    TowerKind::Storm => 1.0 + 0.2 * self.tech(Tech::Chain),
-                    _ => 1.0,
-                },
-            range: s.range * (1.0 + 0.08 * self.tech(Tech::Reach)),
-            ..s
-        }
-    }
     pub fn tower_known(&self, kind: TowerKind) -> bool {
         kind != TowerKind::Storm || self.techs.level(Tech::Storm) > 0
     }
+    /// Price of a new tower, in its first form.
     pub fn tower_cost(&self, kind: TowerKind) -> f32 {
-        let owned = self.towers.iter().filter(|t| t.side == Side::Player).count() as f32;
-        let full = tower_stats(kind, self.tower_age(kind)).cost * (1.0 + TOWER_MARKUP * owned);
-        (full * (1.0 - 0.08 * self.tech(Tech::Masons)) / 5.0).round() * 5.0
+        self.masons(tower_stats(kind, 0).cost * (1.0 + TOWER_MARKUP * self.towers.len() as f32))
+    }
+    fn masons(&self, price: f32) -> f32 {
+        (price * (1.0 - 0.08 * self.tech(Tech::Masons)) / 5.0).round().max(1.0) * 5.0
     }
     pub fn can_tower(&self, kind: TowerKind) -> bool {
         self.phase != Phase::Over && self.tower_known(kind) && self.gold >= self.tower_cost(kind)
@@ -565,32 +589,41 @@ impl Game {
         }
         let spent = self.tower_cost(kind);
         self.gold -= spent;
-        self.towers.push(Tower { side: Side::Player, kind, level: self.tower_age(kind), at, cooldown: 0.5, dir: 1.0, spent });
+        self.towers.push(Tower::new(kind, at, spent));
         self.events.push(Event::Built(at));
         true
     }
-    /// Price to bring tower `i` up to its latest form, or None when it already is.
-    pub fn upgrade_cost(&self, i: usize) -> Option<f32> {
-        let t = self.towers.get(i)?;
-        let age = self.tower_age(t.kind);
-        (t.side == Side::Player && t.level < age)
-            .then(|| tower_stats(t.kind, age).cost - tower_stats(t.kind, t.level).cost)
+    /// Whether tower `i` has all there is of `track`.
+    pub fn track_full(&self, i: usize, track: Track) -> bool {
+        self.towers[i].ups[track as usize] >= track.price().1
     }
-    pub fn upgrade(&mut self, i: usize) -> bool {
-        let Some(cost) = self.upgrade_cost(i).filter(|c| self.phase != Phase::Over && self.gold >= *c) else {
+    /// Price of the next level of `track` for tower `i`, or None when it is not to be had.
+    pub fn upgrade_cost(&self, i: usize, track: Track) -> Option<f32> {
+        let now = self.towers.get(i)?;
+        if self.track_full(i, track) || (track == Track::Form && now.form() >= self.age()) {
+            return None;
+        }
+        let mut then = now.clone();
+        then.ups[track as usize] += 1;
+        Some(self.masons(then.worth() - now.worth()))
+    }
+    pub fn upgrade(&mut self, i: usize, track: Track) -> bool {
+        let Some(cost) = self.upgrade_cost(i, track).filter(|c| self.phase != Phase::Over && self.gold >= *c) else {
             return false;
         };
         self.gold -= cost;
-        self.towers[i].level = self.tower_age(self.towers[i].kind);
-        self.towers[i].spent += cost;
-        self.events.push(Event::Built(self.towers[i].at));
+        let t = &mut self.towers[i];
+        t.ups[track as usize] += 1;
+        t.spent += cost;
+        let at = t.at;
+        self.events.push(Event::Built(at));
         true
     }
     pub fn sell_price(&self, i: usize) -> f32 {
         self.towers.get(i).map_or(0.0, |t| (t.spent * 0.6).round())
     }
     pub fn sell(&mut self, i: usize) -> bool {
-        let ok = self.phase != Phase::Over && self.towers.get(i).is_some_and(|t| t.side == Side::Player);
+        let ok = self.phase != Phase::Over && i < self.towers.len();
         if ok {
             self.gold += self.sell_price(i);
             self.towers.remove(i);
@@ -856,7 +889,7 @@ impl Game {
             dmg: dmg * big,
             speed: s.speed * speed,
             slow: 0.0,
-            tarred: false,
+            burn: 0.0,
             cooldown: 0.0,
             swing: 0.0,
             flash: 0.0,
@@ -868,24 +901,18 @@ impl Game {
     }
 
     fn towers_step(&mut self) {
-        let foe_power = rounds::power(self.round);
         for i in 0..self.towers.len() {
             self.towers[i].cooldown -= self.dt;
             if self.towers[i].cooldown > 0.0 {
                 continue;
             }
             let t = &self.towers[i];
-            let s = if t.side == Side::Player {
-                self.my_tower(t.kind, t.level)
-            } else {
-                let s = tower_stats(t.kind, 0);
-                TowerStats { dmg: s.dmg * foe_power, ..s }
-            };
+            let s = t.stats();
             // Aim at whoever has walked furthest. Tar prefers someone not slowed yet.
             let target = self
                 .units
                 .iter()
-                .filter(|u| u.side != t.side && (s.hits_air || !flies(u.kind)) && map::dist(map::at(u.x), t.at) < s.range)
+                .filter(|u| u.side == Side::Enemy && (s.hits_air || !flies(u.kind)) && map::dist(map::at(u.x), t.at) < s.range)
                 .max_by(|a, b| {
                     let rank = |u: &Unit| u.x * u.side.dir() - if s.slow > 0.0 && u.slow > 0.3 { 9999.0 } else { 0.0 };
                     rank(a).total_cmp(&rank(b))
@@ -902,11 +929,12 @@ impl Game {
                         _ => 0.45,
                     },
                     dmg: s.dmg,
-                    age: t.level,
+                    age: t.form(),
                     tower: Some(t.kind),
                     unseen: false,
                     splash: s.splash,
                     slow: s.slow,
+                    burn: s.burn,
                     hits_air: s.hits_air,
                     light: t.kind == TowerKind::Spear,
                     by: None,
@@ -953,6 +981,7 @@ impl Game {
                 unseen: false,
                 splash: s.splash,
                 slow: s.slow,
+                burn: s.burn,
                 hits_air: s.hits_air,
                 light: kind == TowerKind::Spear,
                 by: None,
@@ -1034,6 +1063,7 @@ impl Game {
                             _ => 0.0,
                         },
                         slow: 0.0,
+                        burn: 0.0,
                         hits_air: shoots,
                         light: shoots && u.kind != Kind::Bomber,
                         by: u.class,
@@ -1061,7 +1091,6 @@ impl Game {
         };
         let healers: Vec<(f32, Side, f32)> = self.units.iter().filter_map(heals).collect();
         let spikes = 0.03 * self.tech(Tech::Thorns) * self.dt;
-        let burn = 0.01 * self.tech(Tech::Burning) * self.dt;
         let sparkle = (self.time / 0.8) as u32 != ((self.time - self.dt) / 0.8) as u32;
         for u in &mut self.units {
             if u.hp <= 0.0 {
@@ -1075,8 +1104,8 @@ impl Game {
                     self.events.push(Event::Heal { x: u.x });
                 }
             }
-            if u.tarred && u.slow > 0.0 {
-                u.hp -= u.max_hp * burn * if u.kind == Kind::Boss { 0.2 } else { 1.0 };
+            if u.slow > 0.0 {
+                u.hp -= u.max_hp * u.burn * self.dt * if u.kind == Kind::Boss { 0.2 } else { 1.0 };
             }
             if u.side == Side::Enemy && u.x < LANE_L + 60.0 {
                 u.hp -= u.max_hp * spikes;
@@ -1123,7 +1152,7 @@ impl Game {
                         }
                         u.hp -= s.dmg * shield * edge * if direct { 1.0 } else { 0.6 };
                         u.flash = 1.0;
-                        u.tarred |= s.slow > 0.0 && side == Side::Enemy;
+                        u.burn = u.burn.max(s.burn);
                         // Warlords are too heavy for tar to hold as long.
                         u.slow = u.slow.max(if u.kind == Kind::Boss { s.slow * 0.4 } else { s.slow });
                     }
@@ -1188,8 +1217,9 @@ impl Game {
     /// The game as text. Only meant for the breaks between rounds, when nobody is on the path.
     pub fn save(&self) -> String {
         let join = |v: Vec<String>| v.join(",");
-        let towers = self.towers.iter().filter(|t| t.side == Side::Player).map(|t| {
-            format!("{}:{}:{}:{}:{}", t.kind as usize, t.level, t.at.0, t.at.1, t.spent)
+        let towers = self.towers.iter().map(|t| {
+            let [form, power, skill, reach] = t.ups;
+            format!("{}:{form}:{}:{}:{}:{power}:{skill}:{reach}", t.kind as usize, t.at.0, t.at.1, t.spent)
         });
         let bench = self.bases[0].bench.iter().map(|(k, g)| format!("{}:{}", *k as usize, *g as u8));
         // A bet that is still running is handed back.
@@ -1197,7 +1227,7 @@ impl Game {
         let held = self.spin.as_ref().map_or(0.0, |s| s.bet) + table;
         let t = &self.tally;
         [
-            "save 3".to_string(),
+            "save 4".to_string(),
             format!("seed {}", self.seed),
             format!("round {}", self.round),
             format!("gold {}", self.gold + held),
@@ -1221,10 +1251,12 @@ impl Game {
         };
         let num = |key: &str| get(key)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
         // Version 1 had another path and one age for everything. Version 2 had three ages.
+        // Until version 4 towers were upgraded in the tech tree.
         let version = match get("save")? {
             "1" => 1,
             "2" => 2,
             "3" => 3,
+            "4" => 4,
             _ => return None,
         };
         let mut g = Game::new(get("seed")?.parse().ok()?);
@@ -1233,22 +1265,28 @@ impl Game {
         g.gold = num("gold")?;
         g.points = get("points")?.parse().ok()?;
         g.bought = get("bought")?.parse().ok()?;
-        g.techs = Techs::load(get("techs")?, version < 3)?;
+        (g.techs, g.refund.1) = Techs::load(get("techs")?, version < 3)?;
+        g.points += g.refund.1;
         g.bases[0].max_hp = g.castle_hp();
         g.bases[0].hp = num("hp")?.clamp(1.0, g.bases[0].max_hp);
         g.bet = num("bet")?.max(1.0);
         for t in get("towers")?.split(',').filter(|t| !t.is_empty()) {
             let v: Vec<f32> = t.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-            let [kind, level, x, y, spent] = v[..] else { return None };
+            let (&[kind, level, x, y, spent], ups) = v.split_first_chunk()?;
+            let [power, skill, reach] = if version < 4 { [0.0; 3] } else { ups.try_into().ok()? };
             let kind = *TOWERS.get(kind as usize)?;
-            let level = (level as usize * if version < 3 { 2 } else { 1 }).min(AGES - 1);
+            let form = level * if version < 3 { 2.0 } else { 1.0 };
             if version == 1 || !map::buildable((x, y)) {
                 // The map has changed since, so towers in the way are paid back to be placed again.
                 g.gold += spent;
-                g.moved = true;
+                g.refund.0 += spent;
                 continue;
             }
-            g.towers.push(Tower { side: Side::Player, kind, level, at: (x, y), cooldown: 0.0, dir: 1.0, spent });
+            let mut tower = Tower::new(kind, (x, y), spent);
+            for (track, level) in TRACKS.into_iter().zip([form, power, skill, reach]) {
+                tower.ups[track as usize] = (level as u32).min(track.price().1);
+            }
+            g.towers.push(tower);
         }
         for b in get("bench")?.split(',').filter(|b| !b.is_empty()) {
             let (k, giant) = b.split_once(':')?;

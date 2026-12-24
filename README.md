@@ -4,7 +4,7 @@ A war game with a winding path, towers and a casino in your base.
 It mixes Age of War, Bloons Tower Defense, slots, blackjack, baccarat and roulette.
 There are six ages: Stone, Bronze, Middle Ages, Civil War, Modern warfare and Space.
 Points spent in the tech tree add up to the next age, which brings a new castle, a better casino and new forms to learn.
-Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop and tower.
+Rounds never end and keep getting harder. Between them you spend tech points on upgrades for each troop, and gold on upgrades for each single tower.
 All gold is in-game only.
 
 Play it in your browser: https://markchristodoulou.github.io/BetTheBase/
@@ -34,8 +34,8 @@ Each can be levelled without limit. Thick walls, an iron gate, repairs and spike
 
 ## Controls
 
-Everything can be clicked. To place a tower, pick its card, then click beside the path on your land, left of the wild land in the middle.
-Click a tower to upgrade or sell it.
+Everything can be clicked. To place a tower, pick its card, then click anywhere beside the path, on either side of the river.
+Click a tower to upgrade that one or sell it.
 
 - 1 to 9: buy troops. Q, W, E, R: pick a tower. Right click or Escape: cancel.
 - Enter: start the round. T: tech tree. F: battle speed (1x, 2x, 3x).

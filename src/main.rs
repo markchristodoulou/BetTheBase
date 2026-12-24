@@ -176,6 +176,8 @@ struct App {
     placing: Option<TowerKind>,
     /// A tower on the map that was clicked.
     chosen: Option<usize>,
+    /// The panel between rounds is folded away to show the map.
+    folded: bool,
     /// The bet bar's knob is being dragged.
     dragging: bool,
     /// How long an arrow key has been held.
@@ -195,6 +197,12 @@ struct App {
     click: bool,
     mouse: Vec2,
     banner: (String, f32),
+}
+
+/// Rows of a tower's menu: its upgrades, and selling it.
+fn menu_row(menu: Rect, i: usize) -> Rect {
+    let h = if i < TRACKS.len() { 40.0 } else { 32.0 };
+    Rect::new(menu.x + 12.0, menu.y + 42.0 + i as f32 * 47.0, menu.w - 24.0, h)
 }
 
 impl App {
@@ -285,6 +293,7 @@ impl App {
     }
     fn start_round(&mut self) {
         self.keep();
+        self.folded = false;
         self.game.start_round();
     }
 
@@ -532,7 +541,7 @@ impl App {
             self.placing = None;
             self.chosen = None;
         }
-        if !self.click || self.mouse.y > PANEL - 18.0 || self.mouse.y < 66.0 {
+        if !self.click || self.mouse.y > PANEL - 18.0 || self.over_hud() {
             return;
         }
         let m = (self.mouse.x, self.mouse.y);
@@ -546,18 +555,17 @@ impl App {
             return;
         }
         if let Some(i) = self.chosen {
-            let [up, sell] = self.tower_menu(i);
-            if self.over(up) {
-                if self.game.upgrade_cost(i).is_some() {
-                    self.game.upgrade(i);
+            let menu = self.tower_menu(i);
+            if self.over(menu) {
+                self.click = false;
+                if let Some(track) = TRACKS.into_iter().find(|t| self.over(menu_row(menu, *t as usize))) {
+                    if !self.game.upgrade(i, track) {
+                        self.audio.play(&self.audio.lose, 0.2);
+                    }
+                } else if self.over(menu_row(menu, TRACKS.len())) {
+                    self.game.sell(i);
+                    self.chosen = None;
                 }
-                self.click = false;
-                return;
-            }
-            if self.over(sell) {
-                self.game.sell(i);
-                self.chosen = None;
-                self.click = false;
                 return;
             }
         }
@@ -565,14 +573,23 @@ impl App {
             .game
             .towers
             .iter()
-            .position(|t| t.side == Side::Player && (self.mouse - vec2(t.at.0, t.at.1 - 14.0)).length() < 26.0);
+            .position(|t| (self.mouse - vec2(t.at.0, t.at.1 - 14.0)).length() < 26.0);
     }
-    /// Where the upgrade and sell buttons of a chosen tower go.
-    fn tower_menu(&self, i: usize) -> [Rect; 2] {
+    /// Whether the mouse is on the bars and buttons along the top.
+    fn over_hud(&self) -> bool {
+        let f = self.fit;
+        let y = f.t + 12.0;
+        [Rect::new(f.l + 14.0, y, 274.0, 64.0), Rect::new(f.r - 288.0, y, 274.0, 40.0), Rect::new(W / 2.0 - 187.0, y, 374.0, 76.0)]
+            .into_iter()
+            .any(|r| self.over(r))
+    }
+    /// The upgrade menu of a chosen tower, beside it and inside the window.
+    fn tower_menu(&self, i: usize) -> Rect {
         let at = self.game.towers[i].at;
-        let x = (at.0 - 82.0).max(10.0);
-        let y = if at.1 < 212.0 { at.1 + 16.0 } else { at.1 - 122.0 };
-        [Rect::new(x, y, 164.0, 32.0), Rect::new(x, y + 38.0, 164.0, 32.0)]
+        let (w, h) = (292.0, 274.0);
+        let x = if at.0 + 34.0 + w < self.fit.r - 8.0 { at.0 + 34.0 } else { at.0 - 34.0 - w };
+        let top = self.fit.t + 84.0;
+        Rect::new(x, (at.1 - h / 2.0 - 10.0).clamp(top, (PANEL - 12.0 - h).max(top)), w, h)
     }
 
     fn keys(&mut self) {
@@ -595,7 +612,7 @@ impl App {
             Screen::Odds | Screen::Tech | Screen::Help | Screen::Enemies | Screen::Age => {
                 let again = [(O, Screen::Odds), (T, Screen::Tech), (Enter, Screen::Age)].iter().any(|(k, s)| is_key_pressed(*k) && self.screen == *s);
                 if self.screen == Screen::Tech {
-                    for (i, k) in [Key1, Key2, Key3, Key4, Key5, Key6].into_iter().enumerate() {
+                    for (i, k) in [Key1, Key2, Key3, Key4, Key5].into_iter().enumerate().take(tech::PAGES.len()) {
                         if is_key_pressed(k) {
                             self.tech_page = i;
                         }
@@ -796,16 +813,8 @@ impl App {
             draw_poly(at.x, at.y, 60, r, 0.0, fade(c, 0.2));
             draw_poly_lines(at.x, at.y, 60, r, 0.0, 2.5, fade(c, 0.9));
         };
-        if self.placing.is_some() {
-            let mut y = f.t;
-            while y < PANEL {
-                let x = map::wild_edge(y, -1.0);
-                draw_rectangle(x, y, f.r - x, 3.0, fade(INK, 0.35));
-                y += 3.0;
-            }
-        }
         if let Some(tw) = self.chosen.and_then(|i| g.towers.get(i)) {
-            reach(vec2(tw.at.0, tw.at.1), g.my_tower(tw.kind, tw.level).range, CREAM);
+            reach(vec2(tw.at.0, tw.at.1), tw.stats().range, CREAM);
         }
 
         // Everything that stands on the ground, back to front.
@@ -826,6 +835,11 @@ impl App {
                 things.push((vec2(x, y), Thing::Prop(map::Prop::Tree, 14.0 + hash(9.0) * 9.0)));
             }
         }
+        // Whatever grows where a tower was built has been cleared away.
+        things.retain(|(p, thing)| match thing {
+            Thing::Prop(kind, size) if *kind != map::Prop::Pond => !g.towers.iter().any(|t| map::hides((p.x, p.y), *size, t.at)),
+            _ => true,
+        });
         things.extend(g.towers.iter().map(|w| (vec2(w.at.0, w.at.1 + 8.0), Thing::Tower(w))));
         for u in &g.units {
             // Look a little ahead to see which way the path turns.
@@ -846,9 +860,9 @@ impl App {
                 Thing::Prop(map::Prop::Pond, size) => pond(p.x, p.y, *size, t),
                 Thing::Tower(w) => {
                     draw_ellipse(p.x, p.y, 19.0, 7.0, 0.0, fade(INK, 0.28));
-                    let every = if w.side == Side::Player { g.my_tower(w.kind, w.level).every } else { tower_stats(w.kind, 0).every };
+                    let every = w.stats().every;
                     let kick = ((w.cooldown - every + 0.25) / 0.25).clamp(0.0, 1.0);
-                    Fig::new(p.x, p.y, w.dir, FIGURE).tower(w.kind, w.level, team(w.side), kick).draw(0.0, false);
+                    Fig::new(p.x, p.y, w.dir, FIGURE).tower(w.kind, w.form(), team(Side::Player), kick).draw(0.0, false);
                 }
                 Thing::Unit(u, face) => {
                     let half = enemy_stats(u.kind).half;
@@ -933,16 +947,11 @@ impl App {
             draw_poly(p.x, p.y, 16, 11.0, 0.0, rgb(0x8d8078));
         }
 
-        if self.placing.is_some() {
-            self.loud("Wild land", 512.0, 260.0, 26.0, CREAM, 0.5);
-            self.loud("no towers here", 512.0, 284.0, 18.0, CREAM, 0.5);
-        }
         if let Some(kind) = self.placing.filter(|_| self.mouse.y < PANEL) {
-            let ok = g.free_spot((self.mouse.x, self.mouse.y)) && g.can_tower(kind);
-            let level = g.tower_age(kind);
-            reach(self.mouse, g.my_tower(kind, level).range, if ok { CREAM } else { RED });
+            let ok = g.free_spot((self.mouse.x, self.mouse.y)) && g.can_tower(kind) && !self.over_hud();
+            reach(self.mouse, tower_stats(kind, 0).range, if ok { CREAM } else { RED });
             Fig::new(self.mouse.x, self.mouse.y + 8.0, 1.0, FIGURE)
-                .tower(kind, level, if ok { team(Side::Player) } else { RED }, 0.0)
+                .tower(kind, 0, if ok { team(Side::Player) } else { RED }, 0.0)
                 .draw(0.0, !ok);
         }
     }
@@ -969,20 +978,60 @@ impl App {
         }
     }
 
-    /// Upgrade and sell buttons beside the chosen tower. Clicks are handled in `map_clicks`.
+    /// Everything that can be bought for the chosen tower. Clicks are handled in `map_clicks`.
     fn draw_tower_menu(&self) {
         let Some(i) = self.chosen.filter(|i| *i < self.game.towers.len()) else { return };
-        let [up, sell] = self.tower_menu(i);
-        let cost = self.game.upgrade_cost(i);
-        let (label, on) = match cost {
-            Some(c) => (format!("Upgrade: {}", num(c)), self.game.gold >= c),
-            None if self.game.towers[i].level + 1 < AGES => ("Better one: tech tree".into(), false),
-            None => ("Fully upgraded".into(), false),
+        let (g, m) = (&self.game, self.tower_menu(i));
+        let t = &g.towers[i];
+        rrect(m.x - 4.0, m.y - 4.0, m.w + 8.0, m.h + 8.0, 17.0, INK);
+        rrect(m.x, m.y, m.w, m.h, 14.0, CREAM);
+        self.text(tower_stats(t.kind, t.form()).name, m.x + 16.0, m.y + 29.0, 24.0, rgb(0xa92a2c), 0.0);
+        let s = t.stats();
+        let line = format!("{} damage, {:.1} s", num(s.dmg.round()), s.every);
+        self.text(&line, m.x + m.w - 14.0, m.y + 28.0, 14.0, rgb(0x7d5a50), 1.0);
+        let skill = match t.kind {
+            TowerKind::Spear => ("Quick hands", "12% faster"),
+            TowerKind::Boulder => ("Big blast", "20% wider"),
+            TowerKind::Tar => ("Burning", "1% health a second"),
+            TowerKind::Storm => ("Chain lightning", "20% wider"),
         };
-        let (_, lift) = self.button(up, GOLD, on);
-        self.text(&label, up.x + 82.0, up.y + 22.0 + lift, 18.0, INK, 0.5);
-        let (_, lift) = self.button(sell, CREAM, true);
-        self.text(&format!("Sell: +{}", num(self.game.sell_price(i))), sell.x + 82.0, sell.y + 22.0 + lift, 18.0, INK, 0.5);
+        let next = (t.form() + 1).min(AGES - 1);
+        for track in TRACKS {
+            let n = t.ups[track as usize];
+            let (name, gives) = match track {
+                Track::Form if n as usize == next => ("Newest form", "Nothing better is known"),
+                Track::Form => (tower_stats(t.kind, next).name, "1.7x stronger"),
+                Track::Power => ("Power", if t.kind == TowerKind::Tar { "+30% damage" } else { "+20% damage" }),
+                Track::Skill => skill,
+                Track::Reach => ("Long reach", "+8% range"),
+            };
+            let r = menu_row(m, track as usize);
+            let cost = g.upgrade_cost(i, track);
+            let on = cost.is_some_and(|c| g.gold >= c);
+            let (_, lift) = self.button(r, if track == Track::Form { GOLD } else { rgb(0xf0d6a2) }, on);
+            self.text(name, r.x + 12.0, r.y + 18.0 + lift, 18.0, INK, 0.0);
+            self.text(gives, r.x + 12.0, r.y + 33.0 + lift, 13.5, INK, 0.0);
+            let right = r.x + r.w - 10.0;
+            match cost {
+                Some(c) => {
+                    let w = self.text(&num(c), right, r.y + 25.0 + lift, 20.0, INK, 1.0);
+                    coin(right - w - 13.0, r.y + 18.0 + lift, 8.0);
+                    // Levels it already has
+                    if track != Track::Form && n > 0 {
+                        self.text(&format!("Level {n}"), r.x + 160.0, r.y + 33.0 + lift, 13.5, rgb(0x1c6b52), 0.5);
+                    }
+                }
+                None if g.track_full(i, track) => {
+                    self.text("Full", right, r.y + 25.0, 18.0, INK, 1.0);
+                }
+                None => {
+                    self.text(&format!("In {}", THE_AGE[next]), right, r.y + 25.0, 14.5, INK, 1.0);
+                }
+            }
+        }
+        let r = menu_row(m, TRACKS.len());
+        let (_, lift) = self.button(r, rgb(0xe8a08c), true);
+        self.text(&format!("Sell for {}", num(g.sell_price(i))), r.x + r.w / 2.0, r.y + 21.0 + lift, 18.0, INK, 0.5);
     }
 
     /// Battle effects sit behind the control panel, slot machine effects in front of it.
@@ -1048,7 +1097,7 @@ impl App {
         self.loud(&format!("Round {}: {left}", g.round), W / 2.0, self.fit.t + 42.0, 28.0, CREAM, 0.5);
 
         if self.placing.is_some() {
-            self.loud("Click beside the path on your land. Right click to cancel", 330.0, PANEL - 14.0, 21.0, CREAM, 0.5);
+            self.loud("Click anywhere beside the path. Right click to cancel", W / 2.0, PANEL - 18.0, 21.0, CREAM, 0.5);
         } else if g.betting() && g.phase == Phase::Battle && self.banner.1 >= 2.8 && self.screen == Screen::Play {
             self.loud("Battle slowed while your bet runs", W / 2.0, 112.0, 21.0, CREAM, 0.5);
         }
@@ -1259,13 +1308,13 @@ impl App {
         let r = Rect::new(left + i as f32 * pitch, 520.0, pitch - 10.0, 182.0);
         let kind = TOWERS[i];
         let g = &self.game;
-        let (age, known, on) = (g.tower_age(kind), g.tower_known(kind), g.can_tower(kind));
+        let (known, on) = (g.tower_known(kind), g.can_tower(kind));
         let (hit, lift) = self.button(r, if self.placing == Some(kind) { GOLD } else { rgb(0xdfe8d2) }, on);
         let (y, brown) = (r.y + lift, rgb(0x7d5a50));
-        self.text(tower_stats(kind, age).name, r.x + 40.0, y + 29.0, 22.0, INK, 0.0);
+        self.text(tower_stats(kind, 0).name, r.x + 40.0, y + 29.0, 22.0, INK, 0.0);
         draw_poly(r.x + 22.0, y + 22.0, 24, 11.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
         self.text(TOWER_KEYS[i].1, r.x + 22.0, y + 28.0, 16.0, CREAM, 0.5);
-        Fig::new(r.x + r.w - 48.0, y + 150.0, 1.0, 1.35).tower(kind, age, team(Side::Player), 0.0).draw(0.0, !on);
+        Fig::new(r.x + r.w - 48.0, y + 150.0, 1.0, 1.35).tower(kind, 0, team(Side::Player), 0.0).draw(0.0, !on);
         let lines = match kind {
             TowerKind::Spear => ["Quick shots", "at one enemy.", "Hits balloons."],
             TowerKind::Boulder => ["Slow blasts", "into a group.", "Ground only."],
@@ -1861,6 +1910,7 @@ async fn main() {
         full: cfg!(not(target_arch = "wasm32")),
         placing: None,
         chosen: None,
+        folded: false,
         dragging: false,
         held: 0.0,
         lost: [(0.0, 0.0); 2],

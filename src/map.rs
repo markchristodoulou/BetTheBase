@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 pub const MIDDLE: f32 = 640.0;
-/// Half the width of the wild land in the middle: 30 percent of the field in all. Nobody may build there.
+/// Half the width of the wild land in the middle: 30 percent of the field in all.
 const WILD_HALF: f32 = 192.0;
 /// Where the wild land begins on the player's side (-1) or the enemy's (1). It wanders like the edge of a forest.
 pub fn wild_edge(y: f32, side: f32) -> f32 {
@@ -40,7 +40,7 @@ pub enum Prop {
     Bush,
     Flowers,
 }
-/// What is in the way on the left half: kind, x, y, size. Towers cannot stand on them. The right half mirrors it.
+/// What is in the way on the left half: kind, x, y, size. The right half mirrors it.
 const LEFT: [(Prop, f32, f32, f32); 5] = [
     (Prop::Tree, 206.0, 128.0, 21.0),
     (Prop::Tree, 168.0, 172.0, 17.0),
@@ -135,14 +135,24 @@ pub fn at(along: f32) -> (f32, f32) {
     (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
 }
 
-/// Whether the ground itself allows a tower of the player's here.
+/// How far the land goes on past the edges of the map, for windows of other shapes.
+pub const BEYOND: f32 = 430.0;
+
+/// Whether a tower can stand here: anywhere but on the path, in water or on a castle. Trees and rocks make way.
 pub fn buildable(p: (f32, f32)) -> bool {
-    let in_field = p.0 > 20.0 && p.0 < wild_edge(p.1, -1.0) - TOWER_HALF && p.1 > 80.0 && p.1 < 440.0;
-    let on_base = p.0 < 136.0 && p.1 < 310.0;
+    let in_field = (-BEYOND..2.0 * MIDDLE + BEYOND).contains(&p.0) && (-BEYOND..440.0).contains(&p.1);
+    let from_edge = p.0.min(2.0 * MIDDLE - p.0);
+    let on_base = from_edge < 136.0 && (165.0..312.0).contains(&p.1);
     in_field
         && !on_base
-        && PROPS.iter().all(|q| dist(p, (q.1, q.2)) > q.3 + TOWER_HALF)
+        && (p.0 - river(p.1)).abs() > RIVER_HALF + TOWER_HALF
+        && PROPS.iter().all(|q| q.0 != Prop::Pond || dist(p, (q.1, q.2)) > q.3 + TOWER_HALF)
         && PATH.iter().all(|q| dist(p, *q) > PATH_HALF + TOWER_HALF)
+}
+/// Whether something growing at `plant` would hide or touch a tower.
+pub fn hides(plant: (f32, f32), size: f32, tower: (f32, f32)) -> bool {
+    let (dx, dy) = ((plant.0 - tower.0).abs(), plant.1 - tower.1);
+    dx < size * 0.8 + 12.0 && dy > -12.0 && dy < size * 1.8 + 12.0
 }
 
 #[cfg(test)]
@@ -160,16 +170,17 @@ mod tests {
     }
 
     #[test]
-    fn towers_only_fit_beside_the_path_on_your_land() {
+    fn towers_fit_anywhere_dry_beside_the_path() {
         assert!(!buildable(at(500.0)), "on the path");
-        assert!(!buildable((900.0, 220.0)), "enemy land");
-        assert!(!buildable((500.0, 230.0)), "neutral zone");
+        assert!(!buildable((river(60.0), 60.0)), "in the river");
+        assert!(!buildable((60.0, 240.0)) && !buildable((1220.0, 240.0)), "on a castle");
+        for spot in [(345.0, 230.0), (200.0, 230.0), (500.0, 230.0), (900.0, 220.0), (206.0, 128.0), (-90.0, 60.0), (1000.0, -60.0)] {
+            assert!(buildable(spot), "{spot:?}");
+        }
         let wide = (0..440).map(|y| wild_edge(y as f32, 1.0) - wild_edge(y as f32, -1.0)).sum::<f32>() / 440.0;
         assert!((wide / (2.0 * MIDDLE) - 0.3).abs() < 0.01, "{wide}");
         // The path climbs most of the field, which ends at 466.
         let ys = || PATH.iter().map(|p| p.1);
         assert!(ys().fold(0.0, f32::max) - ys().fold(999.0, f32::min) > 360.0);
-        assert!(buildable((345.0, 230.0)), "inside a bend");
-        assert!(buildable((200.0, 230.0)));
     }
 }

@@ -1,9 +1,9 @@
 //! Every full page and sheet: home, tech tree, the break between rounds, help, enemies, pause and the end.
 
 use super::*;
-use sim::tech::{Form, Tech, PAGES, TREE};
+use sim::tech::{Tech, PAGES, TREE};
 
-/// Where the panel between rounds sits: over the enemy's land, so towers can still be placed.
+/// Where the panel between rounds sits: over the enemy's land. It folds away to show the map.
 const BREAK: Rect = Rect { x: 668.0, y: 84.0, w: 584.0, h: 298.0 };
 
 /// Two short lines read better than one tiny one.
@@ -151,6 +151,22 @@ impl App {
         if self.game.phase != Phase::Break {
             return;
         }
+        // Out of the way while a tower is being placed or looked at
+        if self.placing.is_some() || self.chosen.is_some() {
+            return;
+        }
+        if self.folded {
+            for (i, label) in ["Show the round", &format!("Start round {}", self.game.round)].iter().enumerate() {
+                let r = Rect::new(W / 2.0 - 186.0 + i as f32 * 190.0, self.fit.t + 98.0, 182.0, 38.0);
+                let (hit, lift) = self.button(r, [CREAM, RED][i], true);
+                self.text(label, r.x + 91.0, r.y + 25.0 + lift, 20.0, [INK, CREAM][i], 0.5);
+                if hit {
+                    self.click = false;
+                    if i == 0 { self.folded = false } else { self.start_round() }
+                }
+            }
+            return;
+        }
         let b = BREAK;
         rrect(b.x - 5.0, b.y - 5.0, b.w + 10.0, b.h + 14.0, 25.0, INK);
         rrect(b.x, b.y, b.w, b.h, 20.0, rgb(0xa92a2c));
@@ -169,10 +185,20 @@ impl App {
                 (head, format!("+{} gold, +{} tech points{extra}", num(r.gold), r.points))
             }
             None if g.round == 1 => ("Get ready".into(), "Buy troops, place towers or try your luck first.".to_string()),
-            None if g.moved => ("Welcome back".into(), "The map changed, so some towers were paid back in gold.".to_string()),
+            None if g.refund != (0.0, 0) => {
+                let line = match g.refund {
+                    (_, 0) => "Some towers were in the way and were paid back in gold.".to_string(),
+                    (_, n) => format!("Towers are upgraded on the map now: {n} tech points came back."),
+                };
+                ("Welcome back".into(), line)
+            }
             None => ("Welcome back".into(), "Everyone waited for you.".to_string()),
         };
         self.text(&head, mid, b.y + 54.0, 38.0, rgb(0xa92a2c), 0.5);
+        let fold = Rect::new(b.x + b.w - 98.0, b.y + 20.0, 76.0, 26.0);
+        rrect(fold.x, fold.y, fold.w, fold.h, 9.0, if self.over(fold) { GOLD } else { rgb(0xe3b878) });
+        self.text("Map", fold.x + 38.0, fold.y + 19.0, 17.0, INK, 0.5);
+        let folds = self.over(fold) && self.click;
         self.text(&line, mid, b.y + 82.0, 19.0, INK, 0.5);
 
         // Who comes next, as pictures with counts
@@ -240,6 +266,9 @@ impl App {
         if hit {
             self.start_round();
         }
+        if folds {
+            self.folded = true;
+        }
         if self.over(b) {
             self.click = false;
         }
@@ -271,9 +300,10 @@ impl App {
             self.screen = self.behind;
         }
 
-        // One page each for troops, towers and the rest
+        // One page for each type of troop, and the rest
+        let wide = 1168.0 / PAGES.len() as f32;
         for (i, (title, columns)) in PAGES.iter().enumerate() {
-            let r = Rect::new(x + 36.0 + i as f32 * 194.5, y + 82.0, 186.0, 36.0);
+            let r = Rect::new(x + 36.0 + i as f32 * wide, y + 82.0, wide - 8.5, 36.0);
             let open = self.tech_page == i;
             let hot = !open && self.over(r);
             rrect(r.x, r.y, r.w, r.h, 10.0, if open { rgb(0xa92a2c) } else if hot { rgb(0xe3b878) } else { rgb(0xf0d6a2) });
@@ -298,7 +328,7 @@ impl App {
             if squad {
                 let about = Rect::new(cx + 5.0, y + 132.0, pitch - 10.0, 232.0);
                 match TREE[techs[0] as usize].form {
-                    Some(Form::Troop(k)) => self.troop_sheet(k, about),
+                    Some(k) => self.troop_sheet(k, about),
                     _ => self.class_sheet(CLASSES[self.tech_page], title, about),
                 }
                 top = y + 380.0;
@@ -368,14 +398,11 @@ impl App {
         let ink = if shut { rgb(0x5f463e) } else { INK };
         self.text(self.game.techs.name(t), r.x + 12.0, r.y + 28.0, 21.0, ink, 0.0);
         let right = r.x + r.w - 12.0;
-        if let Some(form) = info.form {
+        if let Some(k) = info.form {
             // The next form, drawn beside its price
             let age = (level as usize + 1).min(AGES - 1);
-            let (us, fx, foot) = (team(Side::Player), right - 30.0, r.y + 104.0);
-            match form {
-                Form::Troop(k) => Fig::new(fx - 4.0, foot, 1.0, 72.0 / tall(k)).unit(k, age, us, 0.0, 0.0).draw(0.0, shut),
-                Form::Tower(k) => Fig::new(fx, foot, 1.0, 1.05).tower(k, age, us, 0.0).draw(0.0, shut),
-            }
+            let fig = Fig::new(right - 34.0, r.y + 104.0, 1.0, 72.0 / tall(k));
+            fig.unit(k, age, team(Side::Player), 0.0, 0.0).draw(0.0, shut);
         } else if level > 0 && info.max != 1 {
             self.text(&format!("Level {level}"), right, r.y + 102.0, 17.0, rgb(0x1c6b52), 1.0);
         } else if info.max == 0 && missing.is_none() {
@@ -428,7 +455,7 @@ impl App {
             ("A new castle".to_string(), format!("+{} health for your base", num(BASE_HP * 0.2))),
             (casino.to_string(), format!("The jackpot now pays {} times the bet", num(slots::jackpot(age)))),
             ("A richer land".to_string(), "10% more steady gold".to_string()),
-            ("New forms to learn".to_string(), "For all nine troops and every tower".to_string()),
+            ("New forms".to_string(), "Troops learn them, towers buy them".to_string()),
         ];
         for (i, (head, line)) in rows.iter().enumerate() {
             let ly = y + 146.0 + i as f32 * 78.0;
@@ -454,7 +481,7 @@ impl App {
         self.text("How to play", W / 2.0, y + 74.0, 46.0, rgb(0xa92a2c), 0.5);
         let rows = [
             ("Beat round after round", "A round ends when every enemy is beaten or their base falls. There is no last round."),
-            ("Buy troops, place towers", "New troops join in the first rounds. Towers go beside the path, on your side of the wild land."),
+            ("Buy troops, place towers", "New troops join in the first rounds. Towers fit anywhere beside the path. Click one to upgrade it."),
             ("Match the types", "Fighters beat shooters, shooters beat heavies, heavies beat fighters. Twice the damage!"),
             ("Gamble your gold", "Slots win troops or gold, but skulls help the enemy. The other games win gold."),
             ("Reach the next age", "Points spent in the tech tree lead to six ages. Each has a new castle, casino and troops."),

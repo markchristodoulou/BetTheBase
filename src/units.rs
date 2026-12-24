@@ -253,6 +253,8 @@ pub struct TowerStats {
     pub splash: f32,
     /// Seconds that a hit slows its targets.
     pub slow: f32,
+    /// Share of its health a slowed target loses each second.
+    pub burn: f32,
     pub hits_air: bool,
 }
 
@@ -271,6 +273,7 @@ pub fn tower_stats(kind: TowerKind, level: usize) -> TowerStats {
         range,
         splash,
         slow,
+        burn: 0.0,
         hits_air,
     }
 }

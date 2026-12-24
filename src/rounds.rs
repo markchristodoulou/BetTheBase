@@ -6,7 +6,7 @@ use crate::units::{base_cost, class, Class, Kind, CLASSES, ENEMIES};
 pub fn power(r: u32) -> f32 {
     GROWTH.powi(r as i32 - 1)
 }
-const GROWTH: f32 = 1.15;
+const GROWTH: f32 = 1.17;
 /// Gold for a kill compared with round 1.
 pub fn wealth(r: u32) -> f32 {
     1.09f32.powi(r as i32 - 1)
@@ -63,7 +63,7 @@ pub fn gate(r: u32) -> f32 {
 /// The enemies of round `r` in marching order.
 pub fn wave(r: u32, mut rand: impl FnMut() -> f32) -> Vec<Kind> {
     let mut out = vec![];
-    let mut budget = 80.0 + 36.0 * r as f32;
+    let mut budget = 80.0 + 40.0 * r as f32;
     if r % 10 == 0 {
         out.extend(std::iter::repeat_n(Kind::Boss, (1 + r / 20).min(4) as usize));
         budget *= 0.6;

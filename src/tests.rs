@@ -148,14 +148,14 @@ fn techs_need_points_and_order() {
     assert!(g.research(Tech::Walls) && g.research(Tech::Walls) && g.age() == 1);
     assert!(g.events.iter().any(|e| matches!(e, Event::NewAge(1))));
     assert_eq!(g.bases[0].max_hp, BASE_HP * 1.95);
-    // Each troop and tower climbs by itself.
+    // Each troop climbs by itself.
     assert!(!g.research(Tech::Quake) && g.research(Tech::HeavyUp) && !g.research(Tech::HeavyUp) && g.research(Tech::Quake));
     while g.age() < 2 {
         g.research(Tech::Walls);
     }
     assert!(g.research(Tech::HeavyUp));
     assert_eq!(KINDS.map(|k| g.troop_age(k)), [0, 0, 2, 0, 0, 0, 0, 0, 0]);
-    assert_eq!((g.price(Kind::Melee), g.price(Kind::Heavy), g.tower_age(TowerKind::Spear)), (15.0, 320.0, 0));
+    assert_eq!((g.price(Kind::Melee), g.price(Kind::Heavy), g.techs.level(Tech::Storm)), (15.0, 320.0, 0));
     g.gold = 400.0;
     assert!(g.buy_point() && g.gold == 250.0 && g.point_price() == 180.0 && g.buy_point() && !g.buy_point());
 }
@@ -169,22 +169,55 @@ fn saved_games_come_back_the_same() {
         g.research(t);
     }
     g.build(TowerKind::Spear, (210.0, 230.0));
+    assert!(g.upgrade(0, Track::Power) && g.upgrade(0, Track::Skill));
     g.buy(Kind::Heavy);
     g.round = 12;
     g.scout();
     let back = Game::load(&g.save(), 1).expect("loads");
     assert_eq!(back.save(), g.save());
     assert_eq!((back.wave, back.techs, back.towers.len()), (g.wave.clone(), g.techs.clone(), g.towers.len()));
-    // A tower where nobody may build any more is paid back.
-    let stray = Game::load(&g.save().replace(":210:230:", ":500:230:"), 1).unwrap();
-    assert!(stray.moved && stray.towers.iter().all(|t| t.side == Side::Enemy) && stray.gold > g.gold);
+    // A tower where nobody may build is paid back.
+    let stray = Game::load(&g.save().replace(":210:230:", ":640:60:"), 1).unwrap();
+    assert!(stray.refund.0 > 0.0 && stray.towers.is_empty() && stray.gold == g.gold + stray.refund.0);
+    // Before version 4 towers had techs instead of upgrades of their own.
+    let techs = format!("techs {}", g.techs.save());
+    let old = g.save().replace("save 4", "save 3").replace(&techs, &format!("techs {}", ["1"; 56].join(",")));
+    let old = Game::load(&old.replace(":0:210:", ":3:210:").replace(":1:1:0", ""), 1).unwrap();
+    assert_eq!((old.towers[0].ups, old.refund), ([3, 0, 0, 0], (0.0, 23)));
+    assert_eq!(old.points, g.points + 23);
     // An empty tower list and a running bet both survive.
     let mut fresh = Game::new(2);
     fresh.start_spin();
     assert_eq!(Game::load(&fresh.save(), 1).unwrap().gold, START_GOLD);
-    for bad in ["", "save 3", "save 4\nround 4", &g.save().replace("gold ", "gold x"), &g.save().replace("round 12", "round 0")] {
+    for bad in ["", "save 4", "save 5\nround 4", &g.save().replace("gold ", "gold x"), &g.save().replace("round 12", "round 0")] {
         assert!(Game::load(bad, 1).is_none(), "{bad}");
     }
+}
+
+#[test]
+fn each_tower_is_upgraded_by_itself() {
+    let mut g = Game::new(3);
+    g.gold = 99999.0;
+    assert!(g.build(TowerKind::Spear, (345.0, 230.0)) && g.build(TowerKind::Spear, (900.0, 220.0)));
+    assert!(!g.upgrade(0, Track::Form), "still the Stone Age");
+    g.points = 100;
+    while g.age() < 2 {
+        g.research(Tech::Walls);
+    }
+    let before = g.towers[0].stats();
+    let gold = g.gold;
+    let order = [Track::Power, Track::Form, Track::Reach, Track::Skill, Track::Form];
+    assert!(order.iter().all(|t| g.upgrade(0, *t)) && !g.upgrade(0, Track::Form));
+    let paid = gold - g.gold;
+    let after = g.towers[0].stats();
+    assert!(after.dmg > before.dmg * 3.0 && after.every < before.every && after.range > before.range);
+    assert_eq!((g.towers[0].form(), g.towers[1].ups), (2, [0; 4]));
+    // The same upgrades cost the same in any other order.
+    let gold = g.gold;
+    assert!(order.iter().rev().all(|t| g.upgrade(1, *t)));
+    assert!((gold - g.gold - paid).abs() <= 15.0, "{} {paid}", gold - g.gold);
+    while g.upgrade(0, Track::Reach) {}
+    assert!(g.track_full(0, Track::Reach) && g.upgrade_cost(0, Track::Reach).is_none());
 }
 
 // ---- Bots that play whole games ----
@@ -216,7 +249,7 @@ enum Mix {
 /// The places that see most of the path, best first.
 static SPOTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(|| {
     let mut all = vec![];
-    for x in 0..40 {
+    for x in 0..80 {
         for y in 0..33 {
             let at = (20.0 + x as f32 * 16.0, 88.0 + y as f32 * 11.0);
             if map::buildable(at) {
@@ -271,11 +304,11 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
                     },
                     Dodge | ThickShield | Herbs | BigBombs | Crush | IronHead if !matches!(p.mix, Mix::All | Mix::Only(_)) => 0.1,
                     HeavyUp | FighterUp | ShooterUp if !p.army => 0.1,
-                    SpearUp | BoulderUp | TarUp | StormUp if p.towers == 0 => 0.1,
-                    FighterUp | ShooterUp | HeavyUp | SpearUp | BoulderUp | StormUp => 3.0,
-                    Walls | Barracks | Taxes | Bounties | Repairs | Storm | TarUp | Champions => 1.0,
+                    Storm | Masons if p.towers == 0 => 0.1,
+                    FighterUp | ShooterUp | HeavyUp => 3.0,
+                    Walls | Barracks | Taxes | Bounties | Repairs | Storm | Champions => 1.0,
                     Archers | Cannon | Oil => 1.5,
-                    Charm | Insurance | HighRollers | Masons | Drills => 0.2,
+                    Charm | Insurance | HighRollers | Drills => 0.2,
                     _ => 1.2,
                 };
                 v / g.techs.cost(*t) as f32
@@ -290,8 +323,20 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
             let r = g.rand();
             if r < 0.4 { g.start_spin() } else if r < 0.7 { g.start_hand(Rules::Blackjack) } else { g.start_hand(Rules::Roulette(Spot::Red)) };
         }
-        while let Some(i) = (0..g.towers.len()).find(|i| g.upgrade_cost(*i).is_some_and(|c| g.gold > c)) {
-            g.upgrade(i);
+        // The tower upgrade that does most for its price
+        let good = |(i, t): &(usize, Track)| {
+            let gain = match t {
+                Track::Form => 0.7,
+                Track::Power => 0.2 / (1.0 + 0.2 * g.towers[*i].ups[1] as f32),
+                Track::Skill => 0.12,
+                Track::Reach => 0.1,
+            };
+            gain * g.towers[*i].spent / g.upgrade_cost(*i, *t).unwrap_or(f32::MAX)
+        };
+        let all = (0..g.towers.len()).flat_map(|i| TRACKS.map(|t| (i, t))).filter(|(i, t)| g.upgrade_cost(*i, *t).is_some());
+        let best = all.max_by(|a, b| good(a).total_cmp(&good(b)));
+        if let Some((i, t)) = best.filter(|_| !p.army || g.towers.len() > g.round as usize / 2 && ticks % 90 == 0) {
+            g.upgrade(i, t);
         }
         while aged < g.age() {
             aged += 1;
@@ -307,7 +352,7 @@ fn play(p: Plan, seed: u64) -> (u32, f32, [f32; 4]) {
         if p.tech && g.gold > g.point_price() * 2.0 {
             g.buy_point();
         }
-        let mine = g.towers.iter().filter(|t| t.side == Side::Player).count();
+        let mine = g.towers.len();
         let want = p.towers.min(if p.army { 1 + g.round as usize / 2 } else { 10 });
         if mine < want {
             let kinds = [TowerKind::Spear, TowerKind::Boulder, TowerKind::Tar, TowerKind::Spear, TowerKind::Storm];
@@ -406,8 +451,7 @@ fn balance() {
     assert!(n < 60 || means[8] > means[9], "bringing the right types must beat bringing the wrong ones");
     assert!(mids[0] <= 2, "doing nothing must lose");
     assert!(mids[4] > mids[1] + 3, "tech must matter");
-    // This bot spreads its points thin, so it may trail one that puts them all in one place, but not by far.
-    assert!(n < 60 || means[4] + 5.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
+    assert!(n < 60 || means[4] + 2.0 >= means[2].max(means[3]), "towers and army must work together, even without a plan");
     assert!(mids[7] <= mids[4] + 1, "going all in all the time must not be the best plan");
 }
 
