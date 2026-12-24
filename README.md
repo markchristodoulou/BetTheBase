@@ -31,7 +31,7 @@ There are nine troops, three of each type. Four are there from the start, and th
 
 - Fighters: clubber (all-round), scout (cheap and very fast), shield bearer (stops arrows).
 - Shooters: slinger (long reach), herbalist (heals), fire thrower (hits groups).
-- Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), log ram (breaks bases, 2 places).
+- Heavies: mammoth (hits groups, 3 army places), strongman (one very hard blow, 2 places), dinosaur (breaks bases, 2 places; siege machines in later ages).
 
 Every troop has its own six forms, one for each age, and a skill in the tech tree.
 Troops train one after another in the queue above the cards, also between rounds. Click one in the queue to cancel it: 80% of its gold comes back.

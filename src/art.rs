@@ -427,24 +427,58 @@ impl Fig {
         }
         self.cap((8.0, 47.0), hand, 5.4, SKIN);
     }
-    /// A log between two runners, then a ram under a roof, then a bulldozer.
+    /// A three-horned dinosaur that charges at walls, bare or in bronze armour.
+    fn dinosaur(&mut self, armour: bool, cloth: Color, walk: f32, swing: f32) {
+        let p = Fig::thrust(swing) * 12.0;
+        let (skin, belly) = (rgb(0x7fa650), rgb(0xb9cf86));
+        let dark = mix(skin, INK, 0.22);
+        let g = (walk * 0.14).sin() * 6.0;
+        // Tail, far legs, near legs
+        self.cap((-24.0, 28.0), (-38.0, 20.0), 6.0, skin);
+        self.cap((-38.0, 20.0), (-50.0, 17.0 + g * 0.4), 3.0, skin);
+        for (x, d) in [(-12.0, -g), (13.0, g)] {
+            self.cap((x, 18.0), (x + d, 5.0), 5.0, dark);
+        }
+        self.cap((-15.0, 28.0), (10.0, 28.0), 14.0, skin);
+        self.cap((-13.0, 19.0), (9.0, 19.0), 5.0, belly);
+        for (x, d) in [(-19.0, g), (6.0, -g)] {
+            self.cap((x, 20.0), (x + d, 5.5), 5.5, skin);
+            self.cap((x + d + 2.0, 2.5), (x + d + 5.0, 2.5), 1.6, BONE);
+        }
+        // Saddle cloth, with plates over it later on
+        self.poly(&[(-17.0, 43.0), (3.0, 43.0), (5.0, 25.0), (-19.0, 25.0)], cloth);
+        self.cap((-18.0, 26.0), (4.0, 26.0), 1.5, GOLD);
+        if armour {
+            for x in [-22.0, -11.0, 0.0] {
+                self.poly(&[(x - 5.0, 41.0), (x + 6.0, 41.0), (x + 1.0, 52.0)], BRONZE);
+            }
+        } else {
+            for (x, y) in [(-26.0, 33.0), (-24.0, 25.0), (-29.0, 27.0)] {
+                self.dot(x, y, 2.0, dark);
+            }
+        }
+        // Frill with a row of points, then the head lowered for the charge
+        let (x, y) = (22.0 + p, 34.0 - p * 0.35);
+        let frill = if armour { BRONZE } else { rgb(0xd9793a) };
+        for (dx, dy) in [(-14.0, 6.0), (-12.0, 16.0), (-4.0, 22.0), (5.0, 22.0)] {
+            self.dot(x + dx, y + dy, 3.2, BONE);
+        }
+        self.cap((x - 3.0, y + 6.0), (x, y + 9.0), 13.0, frill);
+        self.cap((x - 2.0, y + 6.0), (x + 1.0, y + 8.0), 8.0, mix(frill, INK, 0.18));
+        self.cap((x + 4.0, y), (x + 17.0, y - 6.0), 9.0, skin);
+        self.poly(&[(x + 18.0, y - 1.0), (x + 29.0, y - 9.0), (x + 25.0, y - 17.0), (x + 15.0, y - 14.0)], BONE);
+        self.cap((x + 9.0, y - 12.0), (x + 18.0, y - 12.0), 0.8, INK);
+        self.eye(x + 10.0, y + 1.0);
+        let horn = if armour { BRONZE } else { BONE };
+        self.poly(&[(x + 3.0, y + 9.0), (x + 9.0, y + 6.0), (x + 29.0, y + 21.0)], horn);
+        self.poly(&[(x + 10.0, y + 7.0), (x + 15.0, y + 3.0), (x + 34.0, y + 15.0)], horn);
+        self.poly(&[(x + 18.0, y + 1.0), (x + 24.0, y - 4.0), (x + 29.0, y + 6.0)], horn);
+    }
+    /// A dinosaur, then a ram under a roof, then a bulldozer.
     fn ram(&mut self, age: usize, cloth: Color, walk: f32, swing: f32) {
         let p = Fig::thrust(swing) * 14.0;
         if age == 0 {
-            for x in [-20.0, 10.0] {
-                let g = (walk * 0.16 + x).sin() * 7.0;
-                self.cap((x - 3.0, 16.0), (x - 3.0 + g, 3.0), 3.6, SKIN);
-                self.cap((x + 3.0, 16.0), (x + 3.0 - g, 3.0), 3.6, SKIN);
-                self.cap((x, 19.0), (x, 30.0), 8.5, cloth);
-                self.face(x + 2.0, 46.0, SKIN);
-                self.cap((x - 5.0, 52.0), (x + 4.0, 54.0), 4.5, HAIR);
-                self.eye(x + 7.0, 46.5);
-            }
-            self.cap((-34.0 + p, 25.0), (34.0 + p, 25.0), 7.5, WOOD);
-            self.cap((33.0 + p, 25.0), (39.0 + p, 25.0), 8.5, STONE);
-            for x in [-20.0, 10.0] {
-                self.cap((x, 31.0), (x + 4.0 + p, 24.0), 3.2, SKIN);
-            }
+            self.dinosaur(false, cloth, walk, swing);
         } else if age == 1 {
             self.cap((-30.0 + p, 22.0), (36.0 + p, 22.0), 5.5, WOOD);
             self.cap((36.0 + p, 22.0), (42.0 + p, 22.0), 7.5, STEEL);
@@ -1389,30 +1423,11 @@ impl Fig {
         }
         self.cap((8.0, 47.0), hand, 5.2, skin);
     }
-    /// Bronze ram, steam ram and gravity ram.
+    /// A dinosaur in bronze, a steam ram and a gravity ram.
     fn later_ram(&mut self, a: usize, cloth: Color, walk: f32, swing: f32) {
         let p = Fig::thrust(swing) * 14.0;
         match a {
-            0 => {
-                for x in [-20.0, 8.0] {
-                    let g = (walk * 0.16 + x).sin() * 7.0;
-                    self.cap((x - 3.0, 16.0), (x - 3.0 + g, 3.0), 3.6, SKIN);
-                    self.cap((x + 3.0, 16.0), (x + 3.0 - g, 3.0), 3.6, SKIN);
-                    self.cap((x, 19.0), (x, 30.0), 8.0, BRONZE);
-                    self.face(x + 2.0, 46.0, SKIN);
-                    self.eye(x + 7.0, 45.5);
-                    self.poly(&[(x - 8.0, 44.0), (x - 6.0, 54.0), (x + 2.0, 57.0), (x + 10.0, 52.0), (x + 11.0, 48.0)], BRONZE);
-                    self.cap((x + 6.0, 58.0), (x - 8.0, 56.0), 2.4, cloth);
-                }
-                self.cap((-34.0 + p, 25.0), (30.0 + p, 25.0), 6.5, WOOD);
-                // The head of a ram, horn and all
-                self.cap((30.0 + p, 26.0), (39.0 + p, 22.0), 7.0, BRONZE);
-                self.cap((31.0 + p, 33.0), (24.0 + p, 30.0), 3.0, BONE);
-                self.cap((24.0 + p, 30.0), (26.0 + p, 22.0), 2.6, BONE);
-                for x in [-20.0, 8.0] {
-                    self.cap((x, 31.0), (x + 4.0 + p, 24.0), 3.2, SKIN);
-                }
-            }
+            0 => self.dinosaur(true, cloth, walk, swing),
             1 => {
                 self.cap((-22.0, 24.0), (20.0, 24.0), 12.0, DARK);
                 self.cap((18.0, 24.0), (21.0, 24.0), 12.5, GUNMETAL);
@@ -2245,6 +2260,185 @@ pub fn base(side: Side, age: usize, front: f32, ground: f32, size: f32, hurt: f3
     f.draw(hurt * 0.5, false);
     if side == Side::Enemy {
         symbol(Sym::Skull, front + 53.0 * size, ground - 90.0 * size, 0.62 * size, age);
+    }
+}
+
+/// The casino's sign for each age, about 100 by 36 around `x`, `y` when `k` is 1. `wild` while a bet runs.
+/// The word itself is written on top by the caller.
+pub fn sign(age: usize, x: f32, y: f32, k: f32, t: f32, wild: bool) {
+    let t = if wild { t * 3.0 } else { t };
+    let at = |a: f32, b: f32| vec2(x + a * k, y + b * k);
+    let line = |a: (f32, f32), b: (f32, f32), r: f32, c: Color| capsule(at(a.0, a.1), at(b.0, b.1), r * k, c);
+    let slab = |w: f32, h: f32, r: f32, c: Color| rrect(x - w * k, y - h * k, 2.0 * w * k, 2.0 * h * k, r * k, c);
+    // Convex shapes with an outline
+    let shape = |pts: &[(f32, f32)], c: Color| {
+        let v: Vec<Vec2> = pts.iter().map(|p| at(p.0, p.1)).collect();
+        for i in 0..v.len() {
+            capsule(v[i], v[(i + 1) % v.len()], 2.2 * k, INK);
+        }
+        for i in 1..v.len() - 1 {
+            draw_triangle(v[0], v[i], v[i + 1], c);
+        }
+    };
+    let flame = |a: f32, b: f32, s: f32| {
+        let f = (t * 9.0 + a).sin() * 1.5;
+        draw_circle(at(a, b).x, at(a, b).y, 13.0 * s * k, fade(GOLD, 0.22));
+        for (r, h, c) in [(5.0, 14.0 + f, rgb(0xe8622a)), (2.8, 8.0 + f * 0.6, rgb(0xffe28a))] {
+            capsule(at(a, b), at(a, b), r * s * k, c);
+            draw_triangle(at(a - r * s, b), at(a + r * s, b), at(a + f * 0.6 * s, b - h * s), c);
+        }
+    };
+    match age {
+        0 => {
+            // A slab of rock on two bones, between torches
+            for a in [-34.0, 34.0] {
+                line((a, -24.0), (a, 20.0), 5.0, INK);
+                line((a, -24.0), (a, 20.0), 2.8, BONE);
+                for d in [-3.0, 3.0] {
+                    line((a + d, -25.0), (a + d, -25.0), 5.0, INK);
+                    line((a + d, -25.0), (a + d, -25.0), 3.0, BONE);
+                }
+            }
+            shape(&[(-46.0, -8.0), (-36.0, -16.0), (8.0, -14.0), (38.0, -17.0), (47.0, -4.0), (43.0, 13.0), (10.0, 16.0), (-38.0, 14.0)], rgb(0xb9aa98));
+            line((-40.0, 9.0), (-33.0, 11.0), 0.9, rgb(0x8d8078));
+            line((36.0, -12.0), (41.0, -4.0), 0.9, rgb(0x8d8078));
+            for a in [-50.0, 50.0] {
+                line((a, 16.0), (a, -6.0), 4.2, INK);
+                line((a, 16.0), (a, -6.0), 2.2, WOOD);
+                flame(a, -11.0, 0.9);
+            }
+        }
+        1 => {
+            // A sun over a bronze plate, with palm leaves
+            let sun = at(0.0, -14.0);
+            draw_circle(sun.x, sun.y, 17.0 * k, INK);
+            for i in 0..9 {
+                let a = std::f32::consts::PI * (1.0 + i as f32 / 8.0);
+                let far = 23.0 + (t * 3.0 + i as f32 * 2.0).sin() * 1.5;
+                line((13.0 * a.cos(), -14.0 + 13.0 * a.sin()), (far * a.cos(), -14.0 + far * a.sin()), 3.2, INK);
+                line((13.0 * a.cos(), -14.0 + 13.0 * a.sin()), (far * a.cos(), -14.0 + far * a.sin()), 1.5, GOLD);
+            }
+            draw_circle(sun.x, sun.y, 14.5 * k, GOLD);
+            for d in [-1.0, 1.0] {
+                for (a, b) in [(62.0, -10.0), (64.0, 0.0), (60.0, 10.0)] {
+                    line((44.0 * d, 2.0), (a * d, b), 4.0, INK);
+                    line((44.0 * d, 2.0), (a * d, b), 2.0, rgb(0x5f9a4c));
+                }
+            }
+            shape(&[(-42.0, -15.0), (42.0, -15.0), (50.0, 0.0), (42.0, 15.0), (-42.0, 15.0), (-50.0, 0.0)], BRONZE);
+            slab(39.0, 11.5, 2.0, rgb(0x1f6f78));
+            for i in 0..10 {
+                let a = -36.0 + i as f32 * 8.0;
+                for b in [-13.2, 13.2] {
+                    line((a, b), (a, b), 1.1, if (i + (t * 2.5) as i32) % 3 == 0 { rgb(0xfff3c4) } else { rgb(0x7a4a1c) });
+                }
+            }
+        }
+        2 => {
+            // A crown over a royal banner on a pole, tails swaying
+            let w = (t * 2.2).sin() * 1.8;
+            for d in [-1.0, 1.0] {
+                shape(&[(38.0 * d, -8.0), (60.0 * d, -4.0 + w), (53.0 * d, 7.0 + w), (60.0 * d, 18.0 + w), (38.0 * d, 14.0)], rgb(0x7f1c26));
+            }
+            shape(&[(-44.0, -15.0), (44.0, -15.0), (44.0, 11.0), (0.0, 17.0), (-44.0, 11.0)], rgb(0xc2323a));
+            line((-40.0, 8.0), (0.0, 13.0), 1.0, GOLD);
+            line((0.0, 13.0), (40.0, 8.0), 1.0, GOLD);
+            line((-50.0, -17.0), (50.0, -17.0), 4.4, INK);
+            line((-50.0, -17.0), (50.0, -17.0), 2.4, WOOD);
+            for a in [-51.0, 51.0] {
+                line((a, -17.0), (a, -17.0), 5.6, INK);
+                line((a, -17.0), (a, -17.0), 3.6, GOLD);
+            }
+            for a in [-10.0, 0.0, 10.0] {
+                shape(&[(a - 6.0, -21.0), (a + 6.0, -21.0), (a * 1.35, -36.0)], GOLD);
+            }
+            for (i, a) in [-13.5, 0.0, 13.5].into_iter().enumerate() {
+                let lit = (t * 2.5) as usize % 3 == i;
+                line((a, -36.0), (a, -36.0), 2.6, if lit { WHITE } else { [RED, rgb(0x7fd0f0), RED][i] });
+            }
+            line((-15.0, -21.0), (15.0, -21.0), 2.2, BRASS);
+        }
+        3 => {
+            // A saloon front with bunting and two gas lamps
+            shape(&[(-46.0, -13.0), (-24.0, -15.0), (-14.0, -26.0), (14.0, -26.0), (24.0, -15.0), (46.0, -13.0), (46.0, 14.0), (-46.0, 14.0)], rgb(0x2f6b4c));
+            draw_circle(at(0.0, -18.0).x, at(0.0, -18.0).y, 5.6 * k, GOLD);
+            suit(1, at(0.0, -18.0).x, at(0.0, -18.0).y, 4.0 * k, INK);
+            slab(42.0, 11.0, 2.0, CREAM);
+            for i in 0..6 {
+                let a = -38.3 + i as f32 * 15.3;
+                let c = at(a, 15.0);
+                for (r, c2) in [(8.6, INK), (6.9, if i % 2 == 0 { RED } else { rgb(0x3a4f86) }), (3.2, CREAM)] {
+                    for n in 0..8 {
+                        let (u, v) = (n as f32 / 8.0 * std::f32::consts::PI, (n + 1) as f32 / 8.0 * std::f32::consts::PI);
+                        draw_triangle(c, c + vec2(u.cos(), u.sin()) * r * k, c + vec2(v.cos(), v.sin()) * r * k, c2);
+                    }
+                }
+            }
+            line((-46.0, 14.5), (46.0, 14.5), 1.8, INK);
+            for a in [-54.0, 54.0] {
+                let glow = 0.24 + 0.08 * (t * 7.0 + a).sin();
+                line((a, 18.0), (a, 4.0), 2.6, INK);
+                draw_circle(at(a, -4.0).x, at(a, -4.0).y, 14.0 * k, fade(rgb(0xffe28a), glow));
+                shape(&[(a - 4.0, 3.0), (a + 4.0, 3.0), (a + 5.5, -9.0), (a - 5.5, -9.0)], rgb(0xffe28a));
+                line((a - 5.0, -11.0), (a + 5.0, -11.0), 2.0, INK);
+            }
+        }
+        4 => {
+            // Neon tubes, dice, and arrows that light up in turn
+            slab(48.0, 18.0, 6.0, INK);
+            slab(45.0, 15.0, 5.0, rgb(0x2a1038));
+            let (pink, blue) = (rgb(0xff4fb0), rgb(0x4fe0ff));
+            let on = |c: Color, phase: f32| if (t * 1.6 + phase).fract() < 0.75 { c } else { mix(c, INK, 0.6) };
+            let tube = |pts: &[(f32, f32)], c: Color| {
+                for (r, a) in [(4.0, 0.25), (1.3, 1.0)] {
+                    for w in pts.windows(2) {
+                        line(w[0], w[1], r, fade(c, a));
+                    }
+                }
+            };
+            tube(&[(-41.0, -11.0), (41.0, -11.0), (41.0, 11.0), (-41.0, 11.0), (-41.0, -11.0)], pink);
+            for (i, a) in [54.0, 61.0, 68.0].into_iter().enumerate() {
+                let c = on(GOLD, 1.0 - i as f32 * 0.25);
+                line((a - 2.0, -8.0), (a + 4.0, 0.0), 3.4, INK);
+                line((a - 2.0, 8.0), (a + 4.0, 0.0), 3.4, INK);
+                tube(&[(a - 2.0, -8.0), (a + 4.0, 0.0), (a - 2.0, 8.0)], c);
+            }
+            for (i, (a, b)) in [(-9.0, -28.0), (10.0, -29.0)].into_iter().enumerate() {
+                shape(&[(a - 7.0, b - 6.0), (a + 6.0, b - 8.0), (a + 8.0, b + 5.0), (a - 5.0, b + 7.0)], on(blue, i as f32 * 0.5));
+                for (u, v) in [(-3.0, -2.5), (3.5, 2.0), (0.3, -0.2)] {
+                    line((a + u, b + v), (a + u, b + v), 1.4, INK);
+                }
+            }
+        }
+        _ => {
+            // Light hanging in the air above two emitters, with a planet going round
+            let light = rgb(0x7ff0ff);
+            let turn = t * 1.4;
+            let ring = |front: bool| {
+                for i in 0..36 {
+                    let (u, v) = (i as f32 / 36.0 * std::f32::consts::TAU, (i + 1) as f32 / 36.0 * std::f32::consts::TAU);
+                    if (u.sin() >= 0.0) == front {
+                        line((58.0 * u.cos(), 23.0 * u.sin()), (58.0 * v.cos(), 23.0 * v.sin()), 1.1, fade(GOLD, 0.9));
+                    }
+                }
+                if (turn.sin() >= 0.0) == front {
+                    let at2 = (58.0 * turn.cos(), 23.0 * turn.sin());
+                    line(at2, at2, 7.0, INK);
+                    line(at2, at2, 5.2, rgb(0xff8a4f));
+                    line((at2.0 - 1.5, at2.1 - 1.5), (at2.0 - 1.5, at2.1 - 1.5), 1.6, CREAM);
+                }
+            };
+            ring(false);
+            slab(50.0, 19.0, 8.0, fade(light, 0.18));
+            slab(46.0, 15.0, 6.0, rgb(0x232a6c));
+            let sweep = ((t * 0.7).fract() * 2.0 - 1.0) * 13.0;
+            line((-43.0, sweep), (43.0, sweep), 1.0, fade(light, 0.45));
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                line((45.0 * a, 14.0 * b), (34.0 * a, 14.0 * b), 1.5, light);
+                line((45.0 * a, 14.0 * b), (45.0 * a, 6.0 * b), 1.5, light);
+            }
+            ring(true);
+        }
     }
 }
 

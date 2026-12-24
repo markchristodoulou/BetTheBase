@@ -273,7 +273,7 @@ impl App {
         let y = r.y + lift;
         self.title(name(kind, age), r, y);
         let wide = if places(kind) > 1 && kind != Kind::Strong { 0.8 } else { 1.0 };
-        let fig = Fig::new(mid + if waiting > 0 { 10.0 } else { 0.0 }, y + 92.0, 1.0, (52.0 / tall(kind)).min(0.9) * wide);
+        let fig = Fig::new(mid + if waiting > 0 { 10.0 } else { 0.0 }, y + 92.0, 1.0, (52.0 / tall(kind)).min(0.9) * wide * slim(kind, age));
         let fig = fig.unit(kind, age, team(Side::Player), 0.0, 0.0);
         if joined { fig.draw(0.0, !on) } else { fig.shadow() }
         // Its type, which decides what it beats
@@ -395,7 +395,7 @@ impl App {
             rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 10.0, INK);
             rrect(r.x, r.y, r.w, r.h, 8.0, if i == 0 { CREAM } else { rgb(0xe6d3b3) });
             let long = if places(order.kind) > 1 && order.kind != Kind::Strong { 0.7 } else { 1.0 };
-            let fig = Fig::new(r.x + 23.0, r.y + 38.0, 1.0, (32.0 / tall(order.kind)).min(0.55) * long);
+            let fig = Fig::new(r.x + 23.0, r.y + 38.0, 1.0, (32.0 / tall(order.kind)).min(0.55) * long * slim(order.kind, self.game.troop_age(order.kind)));
             fig.unit(order.kind, self.game.troop_age(order.kind), team(Side::Player), 0.0, 0.0).draw(0.0, false);
             if i == 0 {
                 rrect(r.x + 4.0, r.y + 39.0, 40.0, 6.0, 3.0, rgb(0xcbb48f));

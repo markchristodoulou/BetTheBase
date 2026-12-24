@@ -48,11 +48,7 @@ impl App {
         // Your casino against their castle
         base(Side::Player, 5, 292.0, 606.0, 1.5, 0.0, t);
         base(Side::Enemy, 2, W - 292.0, 606.0, 1.5, 0.0, t);
-        let sign = Rect::new(92.0, 396.0, 176.0, 46.0);
-        rrect(sign.x - 5.0, sign.y - 5.0, sign.w + 10.0, sign.h + 10.0, 14.0, INK);
-        rrect(sign.x, sign.y, sign.w, sign.h, 10.0, RED);
-        bulbs(sign.x + 6.0, sign.y + 6.0, sign.w - 12.0, sign.h - 12.0, 16.0, t, false);
-        self.text("Casino", sign.x + 88.0, sign.y + 33.0, 30.0, CREAM, 0.5);
+        self.sign(5, 180.0, 419.0, 1.7, false);
 
         // Both armies marching on the spot
         let (us, them) = (team(Side::Player), team(Side::Enemy));
@@ -373,7 +369,7 @@ impl App {
         rrect(r.x, r.y, r.w, r.h, 12.0, rgb(0xf0d6a2));
         self.text(name(k, age), mid, r.y + 30.0, 24.0, rgb(0xa92a2c), 0.5);
         draw_ellipse(mid, r.y + 143.0, 48.0, 8.0, 0.0, fade(INK, 0.2));
-        let fig = Fig::new(mid - 6.0, r.y + 144.0, 1.0, 96.0 / tall(k) * if k == Kind::Ram { 0.85 } else { 1.0 });
+        let fig = Fig::new(mid - 6.0, r.y + 144.0, 1.0, 96.0 / tall(k) * if k == Kind::Ram { 0.85 } else { 1.0 } * slim(k, age).sqrt());
         fig.unit(k, age, team(Side::Player), 0.0, 0.0).draw(0.0, false);
         let [a, b] = halves(about(k));
         self.text(a, mid, r.y + 172.0, 16.0, INK, 0.5);
@@ -426,7 +422,7 @@ impl App {
         if let Some(k) = info.form {
             // The next form, drawn beside its price
             let age = (level as usize + 1).min(AGES - 1);
-            let fig = Fig::new(right - 34.0, r.y + 104.0, 1.0, 72.0 / tall(k));
+            let fig = Fig::new(right - 34.0 / slim(k, age), r.y + 104.0, 1.0, 72.0 / tall(k) * slim(k, age));
             fig.unit(k, age, team(Side::Player), 0.0, 0.0).draw(0.0, shut);
         } else if level > 0 && info.max != 1 {
             self.text(&format!("Level {level}"), right, r.y + 102.0, 17.0, rgb(0x1c6b52), 1.0);
@@ -458,7 +454,7 @@ impl App {
         self.shade(0.6);
         let (x, y) = self.sheet(900.0, 560.0);
         let age = self.game.age();
-        let (colour, _, casino) = CASINOS[age];
+        let (_, _, casino) = CASINOS[age];
         // Whoever comes with this age. The first ages have none, or more than one.
         let new: Vec<Hero> = HEROES.into_iter().filter(|h| h.age() == age.max(1)).collect();
         self.text(&format!("Welcome to {}!", THE_AGE[age]), W / 2.0, y + 84.0, 48.0, rgb(0xa92a2c), 0.5);
@@ -473,11 +469,7 @@ impl App {
         Fig::new(r.x + 318.0, r.y + 296.0, 1.0, 1.25).unit(Kind::Melee, age, us, 0.0, 0.0).draw(0.0, false);
         Fig::new(r.x + 82.0, r.y + 302.0, 1.0, 1.35).hero(new[new.len() - 1], us, 0.0).draw(0.0, false);
         self.fit.clip(None);
-        let sign = Rect::new(r.x + 120.0, r.y + 122.0, 134.0, 38.0);
-        rrect(sign.x - 4.0, sign.y - 4.0, sign.w + 8.0, sign.h + 8.0, 10.0, INK);
-        rrect(sign.x, sign.y, sign.w, sign.h, 7.0, mix(rgb(colour), WHITE, 0.08));
-        bulbs(sign.x + 5.0, sign.y + 5.0, sign.w - 10.0, sign.h - 10.0, 14.0, self.clock, true);
-        self.text("Casino", sign.x + sign.w / 2.0, sign.y + 27.0, 23.0, CREAM, 0.5);
+        self.sign(age, r.x + 187.0, r.y + 141.0, 1.4, false);
 
         let rows = [
             ("A new castle".to_string(), format!("+{} health for your base", num(BASE_HP * 0.2))),

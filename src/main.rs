@@ -1070,6 +1070,30 @@ impl App {
 
     // ---- Drawing ----
 
+    /// The casino sign of an age, with its middle at `x`, `y`.
+    fn sign(&self, age: usize, x: f32, y: f32, k: f32, wild: bool) {
+        art::sign(age, x, y, k, self.clock, wild);
+        let word = |dx: f32, dy: f32, c: Color| {
+            self.text("Casino", x + dx * k, y + (6.8 + dy) * k, 19.0 * k, c, 0.5);
+        };
+        match age {
+            0 => {
+                word(0.8, 0.9, rgb(0xe0d5c4));
+                word(0.0, 0.0, rgb(0x7a2a1c));
+            }
+            1 => word(0.0, 0.0, rgb(0xffe28a)),
+            3 => word(0.0, 0.0, rgb(0x8a2320)),
+            4 | 5 => {
+                let c = rgb([0x4fe0ff, 0x7ff0ff][age - 4]);
+                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                    word(dx, dy, fade(c, 0.4));
+                }
+                word(0.0, 0.0, mix(c, WHITE, 0.75));
+            }
+            _ => word(0.0, 0.0, CREAM),
+        }
+    }
+
     fn draw_battle(&self) {
         let (f, g, t) = (self.fit, &self.game, self.clock);
         field(f.l, f.r, f.t, PANEL + 10.0, self.era, t);
@@ -1081,11 +1105,7 @@ impl App {
         }
         self.draw_guns();
         // The casino sign over the player's door.
-        let (sx, sy) = (BASE_FRONT[0] - 92.0, BASE_FOOT - 88.0);
-        rrect(sx - 4.0, sy - 4.0, 100.0, 36.0, 9.0, INK);
-        rrect(sx, sy, 92.0, 28.0, 7.0, mix(rgb(CASINOS[g.age()].0), WHITE, 0.08));
-        bulbs(sx + 4.0, sy + 4.0, 84.0, 20.0, 12.0, t, g.betting());
-        self.text("Casino", sx + 46.0, sy + 20.0, 18.0, CREAM, 0.5);
+        self.sign(g.age(), BASE_FRONT[0] - 46.0, BASE_FOOT - 76.0, 0.95, g.betting());
 
         // Reach of the tower being placed or looked at
         let reach = |at: Vec2, r: f32, c: Color| {
@@ -1684,7 +1704,7 @@ impl App {
             rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 9.0, INK);
             rrect(r.x, r.y, r.w, r.h, 7.0, if hot { rgb(0xf3b8a4) } else if i == 0 { CREAM } else { rgb(0xe6d3b3) });
             let long = if places(kind) > 1 && kind != Kind::Strong { 0.7 } else { 1.0 };
-            let size = (30.0 / tall(kind)).min(0.5) * long;
+            let size = (30.0 / tall(kind)).min(0.5) * long * slim(kind, age);
             let foot = if i == 0 { r.x + 18.0 } else { r.x + r.w / 2.0 - 1.0 };
             Fig::new(foot, r.y + 34.0, 1.0, size).unit(kind, age, team(Side::Player), 0.0, 0.0).draw(0.0, false);
             if i == 0 {
@@ -1778,7 +1798,7 @@ impl App {
             self.text(w, mid, y + top, if words.len() > 1 { 14.0 } else if w.len() > 8 { 13.5 } else { 15.0 }, INK, 0.5);
         }
         let wide = if places(kind) > 1 && kind != Kind::Strong { 0.82 } else { 1.0 };
-        let fig = Fig::new(mid - if places(kind) > 1 { 5.0 } else { 1.0 }, y + 104.0, 1.0, (64.0 / tall(kind)).min(1.05) * wide);
+        let fig = Fig::new(mid - if places(kind) > 1 { 5.0 } else { 1.0 }, y + 104.0, 1.0, (64.0 / tall(kind)).min(1.05) * wide * slim(kind, age));
         let fig = fig.unit(kind, age, cloth, 0.0, 0.0);
         if joined { fig.draw(0.0, !on) } else { fig.shadow() }
         draw_poly(r.x + 12.0, y + 44.0, 24, 8.5, 0.0, fade(INK, if on { 1.0 } else { 0.6 }));
@@ -2470,6 +2490,10 @@ fn short(n: f32) -> String {
 /// The light that a hero's power throws over the land.
 fn shine(hero: Hero) -> Color {
     rgb([0xa9dcff, 0xe0b050, 0xffe28a, 0xffe9c0, 0x54d07a, 0xff9a3c, 0xd9a25c, 0xe0605a, 0xd8b0e8, 0x9fb4e8, 0xe6cf8a][hero as usize])
+}
+/// Dinosaurs are long, so they are drawn smaller where they have to fit on a card.
+fn slim(kind: Kind, age: usize) -> f32 {
+    if kind == Kind::Ram && age < 2 { 0.76 } else { 1.0 }
 }
 /// How tall a unit is drawn, for its health bar.
 fn tall(kind: Kind) -> f32 {
